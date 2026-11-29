@@ -18,7 +18,7 @@ module.exports = {
     const checkCurrent = () => {
       if (!isCurrent() || wx.getStorageSync("tgg_token") !== previousToken) throw new Error("登录状态已变化，请重新登录");
     };
-    const code = await new Promise((resolve, reject) => wx.login({ success: r => r.code ? resolve(r.code) : reject(new Error("微信登录未获取到 code")), fail: reject }));
+    const code = await new Promise((resolve, reject) => wx.login({ success: r => r.code ? resolve(r.code) : reject(new Error("登录凭证获取失败，请重试")), fail: reject }));
     checkCurrent();
     const inviteCode = wx.getStorageSync("tgg_pending_invite") || "";
     const res = await request("/api/auth/wechat-login", { method: "POST", data: { code, inviteCode, ...(phoneCode ? { phoneCode } : {}) } });
