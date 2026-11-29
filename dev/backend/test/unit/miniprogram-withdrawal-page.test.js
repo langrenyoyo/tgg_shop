@@ -31,7 +31,7 @@ function setup(balance = 600, options = {}) {
     } }),
     wx: {
       setClipboardData: value => { if (options.clipboardError) value.fail({ errMsg: "setClipboardData:fail" }); else { clipboard.push(value.data); value.success({}); } },
-      showModal: value => modals.push(value),
+      showModal: value => { modals.push(value); if (options.modal) options.modal(value); else if (value.success) value.success({ confirm: options.confirmWithdrawal !== false }); },
       getStorageSync: key => storage[key],
       navigateToMiniProgram: value => { navigations.push(value); if (options.navigationError) value.fail({ errMsg: options.navigationError }); else value.success({}); },
       showToast: value => toasts.push(value), getAccountInfoSync: () => ({ miniProgram: { appId: "wx123" } }), requestMerchantTransfer: value => { transfers.push(value); if (options.navigationError) value.fail({ errMsg: options.navigationError }); else value.success({}); }
@@ -78,7 +78,7 @@ test("authorization lookup failure clears previous success and blocks withdrawal
   assert.equal(page.data.authorizationStatus, "unknown");
   assert.equal(page.data.error, "授权状态查询失败");
   assert.equal(page.data.balance, 600);
-  assert.equal(page.data.withdrawRules.minAmount, undefined);
+  assert.equal(page.data.withdrawRules.minAmount, "0.11");
   page.data.amount = "1";
   await page.submit();
   assert.equal(requests.some(x => x.options?.method === "POST"), false);
@@ -179,7 +179,7 @@ test("late authorization status cannot restore another account's state or an unl
 test("withdraw page exposes 10 percent fees and retains channel caps and history without retired daily limits", async () => {
   const { page, requests } = setup();
   await page.load();
-  assert.equal(page.data.withdrawRules.minAmount, undefined);
+  assert.equal(page.data.withdrawRules.minAmount, "0.11");
   assert.equal(page.data.withdrawRules.maxAmount, 200);
   assert.equal(page.data.withdrawRules.feePercent, 10);
   assert.equal(page.data.withdrawRules.dailyCount, undefined);
@@ -237,7 +237,9 @@ test("withdrawal preview rounds 10 percent fees to cents and clears invalid inpu
     assert.equal(page.data.withdrawPreview, null);
   }
   const template = fs.readFileSync(path.resolve(__dirname, "../../../../wechat-miniprogram/pages/service/index.wxml"), "utf8");
-  assert.doesNotMatch(template, /每日次数|每日额度|withdrawLimitReached|10\s*分钟/);
+  assert.match(template, /每日次数：平台不限制每日提现次数/);
+  assert.match(template, /每日额度：平台不限制每日累计申请金额/);
+  assert.doesNotMatch(template, /withdrawLimitReached|10\s*分钟/);
   assert.match(template, /预计到账：¥\{\{withdrawPreview.arrivalAmount\}\}/);
   assert.match(template, /代扣的税费/);
 });
@@ -250,14 +252,61 @@ test("withdrawal preview matches server cent rounding at fee boundaries", async 
   }
 });
 
-test("page uses the authoritative channel amount and removes the fixed single-request cap row", async () => {
+test("page displays the authoritative channel amount instead of a fixed single-request cap", async () => {
   const { page } = setup(1000, { config: { withdrawChannelMaxAmount: 500, withdrawMaxAmount: 1 } });
   await page.load();
   assert.equal(page.amountError("500"), "");
   assert.match(page.amountError("500.01"), /支付渠道单笔最多支持 ¥500/);
   const template = fs.readFileSync(path.resolve(__dirname, "../../../../wechat-miniprogram/pages/service/index.wxml"), "utf8");
-  assert.doesNotMatch(template, /单笔上限|withdrawRules.maxAmount|500/);
-  assert.match(template, /提现金额须符合支付渠道要求/);
+  assert.doesNotMatch(template, /500/);
+  assert.match(template, /withdrawRules.minAmount/);
+  assert.match(template, /withdrawRules.maxAmount/);
+  assert.match(page.data.withdrawRules.arrivalNotice, /提交申请后预计 1 个工作日内到账/);
+  assert.match(page.data.withdrawRules.arrivalNotice, /含审核及渠道处理时间/);
+});
+
+test("withdrawal confirmation shows exact fees, can cancel, and submits once on approval", async () => {
+  for (const confirm of [false, true]) {
+    const f = setup(600, { confirmWithdrawal: confirm, authorization: () => ({ required: true, status: "active" }) });
+    await f.page.load();
+    f.page.input({ detail: { value: "123.45" } });
+    const first = f.page.confirmWithdrawal();
+    await f.page.confirmWithdrawal();
+    await first;
+    assert.equal(f.modals.length, 1);
+    assert.match(f.modals[0].content, /申请金额：¥123.45/);
+    assert.match(f.modals[0].content, /平台手续费：¥12.35/);
+    assert.match(f.modals[0].content, /预计到账：¥111.10/);
+    assert.match(f.modals[0].content, /预计 1 个工作日内到账/);
+    assert.equal(f.requests.filter(item => item.url === "/api/withdrawals" && item.options?.method === "POST").length, confirm ? 1 : 0);
+    assert.equal(f.page.data.confirmingWithdrawal, false);
+    if (!confirm) assert.equal(f.page.data.amount, "123.45");
+  }
+});
+
+test("withdrawal confirmation cannot submit after owner, page, amount or authorization changes", async () => {
+  for (const change of ["owner", "unload", "amount", "hide", "authorization"]) {
+    let resolve;
+    const f = setup(600, { authorization: () => ({ required: true, status: "active" }), modal: value => { resolve = value.success; } });
+    await f.page.load(); f.page.input({ detail: { value: "10" } });
+    // Hold the dialog open while the active page/session changes.
+    const pending = f.page.confirmWithdrawal();
+    if (change === "owner") f.storage.tgg_user = { id: "another" };
+    if (change === "unload") f.page.onUnload();
+    if (change === "amount") f.page.input({ detail: { value: "20" } });
+    if (change === "hide") f.page.onHide();
+    if (change === "authorization") f.page.data.authorizationStatus = "none";
+    resolve({ confirm: true }); await pending;
+    assert.equal(f.requests.some(item => item.url === "/api/withdrawals" && item.options?.method === "POST"), false, change);
+  }
+});
+
+test("withdrawal rules merge core policy once and preserve custom supplementary instructions", async () => {
+  const f = setup(600, { config: { withdrawNotice: "提现金额须符合支付渠道要求。\n全天 24 小时均可提交，到账时间以实际处理结果为准。\n提交页面展示预计到账金额，实际金额以到账记录为准。\n如收款账户异常，请先联系客服。" } });
+  await f.page.load();
+  assert.deepEqual(Array.from(f.page.data.withdrawNoticeLines), ["如收款账户异常，请先联系客服"]);
+  const invalid = setup(600, { config: { withdrawChannelMaxAmount: 0 } });
+  await invalid.page.load(); assert.match(invalid.page.data.error, /提现额度配置无效/);
 });
 
 test("withdraw page requests the owner's provider package and invokes WeChat merchant transfer confirmation", async () => {

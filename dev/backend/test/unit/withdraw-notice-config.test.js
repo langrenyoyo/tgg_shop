@@ -11,7 +11,7 @@ const { activeConfig } = require("../../src/config/active-config");
 
 test("admin can save and publish a multiline withdrawal notice", () => {
   const state = createSeed();
-  const notice = "全天可申请。\n到账时间以实际处理结果为准。";
+  const notice = "收款账户异常时请联系客服。\n请在提现记录查看处理结果。";
   const result = admin.updateConfig(state, { withdrawNotice: notice, reason: "unit test" }, { role: { id: "super_admin", permissions: ["*"] } });
 
   assert.equal(result.withdrawNotice, notice);
@@ -30,6 +30,26 @@ test("admin rejects invalid or oversized withdrawal notice values", () => {
   assert.equal(state.config.withdrawNotice, createSeed().config.withdrawNotice);
   assert.equal(admin.updateConfig(state, { withdrawMinAmount: 600, withdrawMaxAmount: 500, reason: "unit test" }, actor).ok, false);
   assert.equal(admin.updateConfig(state, { withdrawMinAmount: 201, withdrawMaxAmount: 500, reason: "unit test" }, actor).ok, false);
+});
+
+test("accurate withdrawal rules survive config saves while stale limits and arrival promises are corrected", t => {
+  const huifu = require("../../src/services/withdrawal-provider/huifu-bafang");
+  const { withdrawalNotice, withdrawalPolicy } = require("../../src/config/withdrawal-notice");
+  let cap = 500;
+  t.mock.method(huifu, "maxTransferAmount", () => cap);
+  const notice = "单笔提现 0.11 至 500 元。\n平台不限制每日提现次数。\n平台不限制每日累计申请金额。\n" + withdrawalPolicy.withdrawArrivalNotice;
+  assert.equal(withdrawalNotice(notice), notice);
+  const state = createSeed();
+  const result = admin.updateConfig(state, { withdrawNotice: notice, reason: "审核规则说明" }, { role: { id: "super_admin", permissions: ["*"] } });
+  assert.equal(result.withdrawNotice, notice);
+  assert.equal(activeConfig(state.config).withdrawArrivalNotice, withdrawalPolicy.withdrawArrivalNotice);
+  const cleaned = withdrawalNotice("单笔提现上限 200 元。\n每人每日最多 2 次。\n正常情况下申请受理后 10 分钟内到账。");
+  assert.match(cleaned, /单笔提现上限 500 元/);
+  assert.doesNotMatch(cleaned, /2 次|10 分钟/);
+  assert.match(cleaned, /提交申请后预计 1 个工作日内到账/);
+  assert.equal(withdrawalNotice(cleaned), cleaned);
+  cap = 200;
+  assert.doesNotMatch(withdrawalNotice(notice), /至 500 元/);
 });
 
 test("withdrawal requests enforce the per-request maximum", () => {
@@ -79,7 +99,7 @@ test("mini program renders the editable notice from public config", async () => 
     Page: value => { page = value; },
     require: () => ({ request: async url => {
       if (url === "/api/me") return { withdrawableBalance: 20 };
-      if (url === "/api/config") return { withdrawMinAmount: 1, withdrawFeeRate: 0.01, withdrawDailyCountLimit: 2, withdrawDailyAmountLimit: 500, withdrawNotice: notice, deliveryTimeZone: "Asia/Shanghai" };
+      if (url === "/api/config") return { withdrawMinAmount: 1, withdrawChannelMaxAmount: 200, withdrawFeeRate: 0.1, withdrawDailyCountLimit: 0, withdrawDailyAmountLimit: 0, withdrawNotice: notice, deliveryTimeZone: "Asia/Shanghai" };
       if (url === "/api/withdrawals") return [];
       if (url === "/api/withdrawals/authorization") return { required: true, status: "none" };
       throw new Error(`Unexpected request: ${url}`);

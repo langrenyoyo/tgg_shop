@@ -145,7 +145,7 @@ test("old fee and daily policies are migrated without changing any existing with
   assert.equal(config.withdrawDailyCountLimit, 0);
   assert.equal(config.withdrawDailyAmountLimit, 0);
   assert.doesNotMatch(config.withdrawNotice, /1%|2 次|00:00|10\s*分钟|1 至/);
-  assert.match(config.withdrawNotice, /审核通过后由支付渠道处理/);
+  assert.match(config.withdrawNotice, /提交申请后预计 1 个工作日内到账/);
   assert.match(config.withdrawNotice, /提现失败后金额退回余额/);
   const actor = { role: { id: "super_admin", permissions: ["*"] } };
   for (const key of ["withdrawFeeRate", "withdrawDailyCountLimit", "withdrawDailyAmountLimit"]) {

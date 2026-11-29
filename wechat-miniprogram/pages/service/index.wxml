@@ -56,13 +56,20 @@
       <view class="withdraw-label">可提现余额</view>
       <view class="withdraw-balance">¥{{balance}}</view>
       <view class="withdraw-rules">
-        <view>提现金额须符合支付渠道要求</view>
+        <view class="withdraw-rules-title">提现规则</view>
+        <view>提现额度：单笔 ¥{{withdrawRules.minAmount}}～¥{{withdrawRules.maxAmount}}，且不能超过可提现余额。</view>
+        <view class="muted">扣除平台手续费后金额不得低于 ¥0.10，申请金额最多支持两位小数。</view>
+        <view>每日次数：平台不限制每日提现次数。</view>
+        <view>每日额度：平台不限制每日累计申请金额，仍受支付渠道限制。</view>
+        <view>申请时间：每日 00:00～24:00 均可提交申请（北京时间）。</view>
         <view>平台提现手续费：{{withdrawRules.feePercent}}%</view>
         <view class="muted">手续费从提现金额中扣除，四舍五入到分。</view>
-        <view>申请时间：全天可提交</view>
+        <view class="withdraw-arrival-notice">到账时间：{{withdrawRules.arrivalNotice}}</view>
         <view>到账进度：提交申请 → 审核 → 渠道处理 → 到账</view>
-        <view class="muted">到账时间以实际审核和支付渠道处理结果为准，可在下方提现记录中查看进度。</view>
-        <view wx:if="{{withdrawNoticeLines.length}}" class="withdraw-notice-title">提现说明</view>
+        <view>收款账户：已授权的本人微信账户。</view>
+        <view>失败处理：提现失败或审核驳回后，申请金额退回可提现余额。</view>
+        <view class="muted">可在下方提现记录查看进度；超过预计时间仍未到账，请联系客服核查。</view>
+        <view wx:if="{{withdrawNoticeLines.length}}" class="withdraw-notice-title">补充说明</view>
         <view wx:for="{{withdrawNoticeLines}}" wx:key="*this" class="muted withdraw-notice-line">{{item}}</view>
       </view>
       <view wx:if="{{noWithdrawableBalance}}" class="muted">暂无可提现余额。</view>
@@ -74,11 +81,12 @@
         <view>预计到账：¥{{withdrawPreview.arrivalAmount}}</view>
         <view class="muted">预计到账未扣除渠道依法代扣的税费（如有），实际金额以到账记录为准。</view>
       </view>
-      <button class="btn btn-primary withdraw-submit" bindtap="submit" disabled="{{submitting || loading || error || noWithdrawableBalance || withdrawAmountError || !amount || (authorizationRequired !== false && authorizationStatus !== 'active')}}" loading="{{submitting}}">申请提现</button>
+      <button class="btn btn-primary withdraw-submit" bindtap="confirmWithdrawal" disabled="{{confirmingWithdrawal || submitting || loading || error || noWithdrawableBalance || withdrawAmountError || !amount || (authorizationRequired !== false && authorizationStatus !== 'active')}}" loading="{{submitting}}">申请提现</button>
     </view>
     <view wx:for="{{rows}}" wx:key="id" class="card">
       <view>¥{{item.amount}} · {{item.statusText}}</view>
       <view class="muted">申请 {{item.createdAt}}</view>
+      <view wx:if="{{item.updatedAt && item.updatedAt !== item.createdAt}}" class="muted">状态更新 {{item.updatedAt}}</view>
       <view>手续费 ¥{{item.fee}}，预计到账 ¥{{item.arrivalAmount}}</view>
       <view wx:if="{{item.actualArrivalAmount !== undefined}}">渠道代扣税费 ¥{{item.withheldTaxAmount}}，实际到账 ¥{{item.actualArrivalAmount}}</view>
       <view wx:if="{{item.reason}}">处理说明：{{item.reason}}</view>

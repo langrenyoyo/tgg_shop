@@ -1,6 +1,20 @@
 const { request, getBaseUrl } = require("../../utils/api");
 const TITLES = { payments: "支付记录", ranking: "积分排行榜", pointExchange: "积分换余额", withdraw: "提现", customerService: "在线客服", feedback: "意见反馈", business: "商务合作", recruiting: "代理申请", pickupSite: "自提点" };
 const WITHDRAWAL_STATUSES = { pending_review: "审核中", approved: "审核通过，待提交", processing: "处理中", success: "已到账", failed: "提现失败", rejected: "已驳回", cancelled: "已撤销" };
+const WITHDRAWAL_ARRIVAL_NOTICE = "提交申请后预计 1 个工作日内到账（含审核及渠道处理时间），周末及法定节假日顺延。";
+function minimumWithdrawalAmount(feeRate) {
+  let low = 10, high = Math.ceil(10 / (1 - feeRate));
+  while (low < high) {
+    const mid = low + Math.floor((high - low) / 2);
+    if (mid - Math.round(mid * feeRate) >= 10) high = mid;
+    else low = mid + 1;
+  }
+  return (low / 100).toFixed(2);
+}
+function supplementalWithdrawalNotice(value) {
+  // Core rules are shown once, from the effective policy, above the amount input.
+  return String(value || "").split(/\r?\n|[。；;]/).map(line => line.trim()).filter(line => line && !/额度|限额|上限|单笔|最低|金额须符合|每日|每天|日累计|全天|24\s*小时|手续费|到账时间|工作日|分钟内到账|审核通过后由支付渠道处理|实际金额以到账记录|提交页面展示预计到账|收款至已授权的微信账户|提现失败.*退回|审核驳回.*退回/.test(line));
+}
 Page({
   data: { type: "payments", title: "支付记录", rows: [], balance: 0, points: 0, config: {}, exchangeAmount: "", exchangePreview: "0.00", exchangePointsError: "", exchangeEnabled: false, withdrawRules: {}, withdrawNoticeLines: [], withdrawPreview: null, noWithdrawableBalance: false, withdrawAmountError: "", authorizationStatus: "none", authorizationExpiresAt: "", loading: true, error: "", needLogin: false, submitting: false },
   onLoad(query) { this.type = query.type || "payments"; this.setData({ type: this.type, title: TITLES[this.type] || "用户服务" }); this.load(); },
@@ -44,16 +58,18 @@ Page({
         const balance = Number(user.withdrawableBalance || 0);
         const feeRate = Number(config.withdrawFeeRate);
         if (!Number.isFinite(feeRate) || feeRate < 0 || feeRate >= 1) throw new Error("提现手续费配置无效，请刷新后重试");
+        if (!Number.isFinite(maxAmount) || maxAmount <= 0) throw new Error("提现额度配置无效，请刷新后重试");
         this.withdrawContext = { maxAmount, balance, feeRate };
         this.setData({
           balance,
           config,
           withdrawRules: {
+            minAmount: minimumWithdrawalAmount(feeRate),
             maxAmount,
             feePercent: Math.round(feeRate * 10000) / 100,
-            notice: String(config.withdrawNotice || "").trim()
+            arrivalNotice: config.withdrawArrivalNotice || WITHDRAWAL_ARRIVAL_NOTICE
           },
-          withdrawNoticeLines: String(config.withdrawNotice || "").trim().split(/\r?\n/).filter(Boolean),
+          withdrawNoticeLines: supplementalWithdrawalNotice(config.withdrawNotice),
           withdrawPreview: this.previewWithdrawal(this.data.amount),
           noWithdrawableBalance: balance <= 0,
           authorizationStatus: authorization.status || "none",
@@ -184,6 +200,29 @@ Page({
       await this.load();
     } catch (error) { wx.showToast({ title: error.errMsg || error.message || "确认收款失败", icon: "none" }); }
     finally { this.setData({ submitting: false }); }
+  },
+  async confirmWithdrawal() {
+    if (this.confirmingWithdrawal || this.data.submitting || this.data.loading || this.data.error || this.disposed) return;
+    if (this.data.noWithdrawableBalance || !this.data.amount || this.amountError(this.data.amount)
+      || (this.data.authorizationRequired !== false && this.data.authorizationStatus !== "active")) return this.submit();
+    const owner = this.currentOwner(), version = this.loadVersion, amount = this.data.amount;
+    const preview = this.previewWithdrawal(amount);
+    this.confirmingWithdrawal = true;
+    this.setData({ confirmingWithdrawal: true });
+    try {
+      const result = await new Promise((resolve, reject) => wx.showModal({
+        title: "确认提现",
+        content: `申请金额：¥${preview.amount}\n平台手续费：¥${preview.fee}\n预计到账：¥${preview.arrivalAmount}\n预计到账未扣除渠道依法代扣的税费（如有）。\n${this.data.withdrawRules.arrivalNotice}`,
+        confirmText: "确认申请", cancelText: "再想想", success: resolve, fail: reject
+      }));
+      if (!result.confirm || this.disposed || owner !== this.currentOwner() || version !== this.loadVersion || amount !== this.data.amount) return;
+      await this.submit();
+    } catch {
+      if (!this.disposed && owner === this.currentOwner()) wx.showToast({ title: "未完成提现确认，请重试", icon: "none" });
+    } finally {
+      this.confirmingWithdrawal = false;
+      if (!this.disposed) this.setData({ confirmingWithdrawal: false });
+    }
   },
   async submit() {
     if (this.data.submitting) return;
