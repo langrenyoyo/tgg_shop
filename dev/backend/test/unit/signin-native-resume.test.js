@@ -1,0 +1,231 @@
+process.env.TGG_STORE_MODE = 'memory';
+const test = require('node:test'), assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const { createSeed } = require('../../src/data/seed');
+const service = require('../../src/services/coin-signin-service');
+const { defaults } = require('../../src/services/coin-signin-config');
+const root = path.resolve(__dirname, '../../../../wechat-miniprogram');
+const settle = async () => { for (let i = 0; i < 15; i++) await new Promise(setImmediate); };
+function fixture(t, options = {}) {
+  const previous = process.env.SIGNIN_AD_VERIFICATION_MODE;
+  process.env.SIGNIN_AD_VERIFICATION_MODE = 'wechat_client';
+  t.after(() => { if (previous === undefined) delete process.env.SIGNIN_AD_VERIFICATION_MODE; else process.env.SIGNIN_AD_VERIFICATION_MODE = previous; });
+  const state = createSeed(), user = state.users[0];
+  state.coinSignin = { sessions: [], ledger: [] };
+  state.config.coinSignin = { ...structuredClone(defaults), enabled: true, rewardAsset: 'points', minRounds: 2, maxRounds: 2,
+    intervalSeconds: 60, sequence: ['rewarded', 'interstitial'], rewardedAdUnitId: 'adunit-video111', interstitialAdUnitId: 'adunit-popup111' };
+  const clock = { now: Date.parse('2026-11-29T03:00:00Z') };
+  class FakeDate extends Date { static now() { return clock.now; } }
+  const storage = { tgg_user: { id: user.id }, tgg_token: 'test-only' }, calls = [], ads = [], timers = new Map();
+  let nextTimer = 0, page, lostStep = options.lostStep, lostRound = options.lostRound;
+  const wx = {
+    getStorageSync: key => storage[key], setStorageSync: (key, value) => { storage[key] = structuredClone(value); },
+    removeStorageSync: key => { delete storage[key]; }, enableAlertBeforeUnload() {}, disableAlertBeforeUnload() {}
+  };
+  const makeAd = type => {
+    const handlers = {};
+    const ad = { type, handlers, onClose: fn => { handlers.close = fn; }, offClose: () => { delete handlers.close; },
+      onError: fn => { handlers.error = fn; }, offError: () => { delete handlers.error; }, destroyed: false,
+      destroy: () => { ad.destroyed = true; }, load: async () => {}, show: async () => { ads.push(ad); } };
+    return ad;
+  };
+  wx.createRewardedVideoAd = () => makeAd('rewarded'); wx.createInterstitialAd = () => makeAd('interstitial');
+  const module = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'utils/signin-ad.js'), 'utf8'), {
+    module, wx, Date: FakeDate, setTimeout: fn => { timers.set(++nextTimer, fn); return nextTimer; }, clearTimeout: id => timers.delete(id)
+  });
+  const request = async (url, opts = {}) => {
+    calls.push({ action: url.split('/').at(-1), data: opts.data });
+    const action = url.split('/').at(-1);
+    if (action === 'step' && lostStep === 'before') { lostStep = null; throw Error('network interrupted before commit'); }
+    const result = action === 'status' ? service.status(state, user, clock.now)
+      : await service.execute(state, user, action, opts.data, { now: clock.now, persist: async () => {} });
+    if (action === 'step' && lostStep === 'after') { lostStep = null; throw Error('network interrupted after commit'); }
+    if (action === 'round' && lostRound) { lostRound = false; throw Error('round response lost'); }
+    if (!result.ok) throw Object.assign(Error(result.error), { statusCode: result.status });
+    return structuredClone(result);
+  };
+  const createPage = () => {
+    let fresh;
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'pages/coin-signin/index.js'), 'utf8'), {
+      Page: value => { fresh = value; }, wx, Date: FakeDate, setInterval: () => 1, clearInterval() {},
+      require: name => name.endsWith('/api') ? { request } : module.exports
+    });
+    fresh.setData = values => Object.assign(fresh.data, values); fresh.owner = user.id; fresh.hidden = false;
+    page = fresh; return fresh;
+  };
+  createPage();
+  const close = async (seconds = 10, ended = true) => {
+    const ad = ads.at(-1); clock.now += seconds * 1000;
+    assert.ok(ad?.handlers.close, 'an actual shown ad must provide its close callback');
+    ad.handlers.close(ad.type === 'rewarded' ? { isEnded: ended } : undefined); await settle();
+  };
+  const advance = async seconds => { clock.now += seconds * 1000; page.tick(); await settle(); };
+  return { state, user, clock, storage, calls, ads, request, createPage, close, advance, get page() { return page; } };
+}
+
+test('one video plus interstitial completes each round; cooldown automatically resumes only the interstitial', async t => {
+  const h = fixture(t), initialPoints = h.user.points;
+  await h.page.load(); assert.equal(h.ads.length, 0, 'never auto-play a rewarded video');
+  for (let round = 1; round <= 2; round++) {
+    const opening = h.page.openSignin(); await settle();
+    assert.equal(h.ads.at(-1).type, 'rewarded'); await h.close(20); await opening;
+    assert.equal(h.page.data.session.completedRounds, round - 1);
+    assert.equal(h.page.data.adRetryCountdown, 60);
+    assert.match(h.page.data.stepProgress, /本轮已完成 1\/2 步，下一步：插屏广告/);
+    assert.equal(h.page.data.autoResumeInterstitial, true);
+    const count = h.ads.length;
+    await h.advance(59); await h.page.openSignin(); await h.page.getRound();
+    assert.equal(h.ads.length, count, 'no repeated SDK calls during the wait');
+    await h.advance(1); assert.equal(h.ads.length, count + 1);
+    assert.equal(h.ads.at(-1).type, 'interstitial');
+    await h.close(2);
+    assert.equal(h.page.data.session.completedRounds, round);
+    if (round < 2) { await h.advance(60); assert.equal(h.ads.length, count + 1, 'next rewarded video still needs a tap'); }
+  }
+  assert.deepEqual(h.ads.map(ad => ad.type), ['rewarded', 'interstitial', 'rewarded', 'interstitial']);
+  assert.equal(h.calls.filter(call => call.action === 'round').length, 2);
+  await h.page.claim(); await h.page.claim();
+  assert.equal(h.user.points, initialPoints + 10);
+  assert.equal(h.state.pointLedger.filter(row => row.changeType === 'signin_reward').length, 1);
+});
+
+test('native round and status resume the same verified video across refresh and a second client', async t => {
+  const h = fixture(t); await h.page.load();
+  const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
+  const session = h.page.data.session, attemptId = h.page.currentAttempt.attempt.id;
+  const result = await h.request('/api/coin-signin/round', { data: { sessionId: session.id, idempotencyKey: 'other-client-request' } });
+  assert.equal(result.attempt.id, attemptId); assert.equal(result.attempt.nextStep, 1);
+  const status = await h.request('/api/coin-signin/status');
+  assert.equal(status.attempt.id, attemptId); assert.equal(status.attempt.nextStep, 1);
+  assert.doesNotMatch(JSON.stringify(status), /completionToken|receiptId|beganAt/);
+  h.page.onUnload(); h.createPage(); await h.page.load();
+  assert.equal(h.page.currentAttempt.attempt.id, attemptId);
+  assert.equal(h.page.data.autoResumeInterstitial, true);
+  await h.advance(60); assert.equal(h.ads.at(-1).type, 'interstitial'); await h.close(2);
+  assert.equal(h.page.data.session.completedRounds, 1);
+  assert.equal(h.ads.filter(ad => ad.type === 'rewarded').length, 1);
+});
+
+for (const callbackOrder of ['show-before-close', 'show-after-close']) {
+  test(`ad overlay hide/show (${callbackOrder}) keeps the native close callback and verified video`, async t => {
+    const h = fixture(t); await h.page.load();
+    const opening = h.page.openSignin(); await settle(); const ad = h.ads.at(-1);
+    h.page.onHide(); assert.equal(ad.destroyed, false);
+    if (callbackOrder === 'show-before-close') h.page.onShow();
+    await h.close(20); await opening;
+    if (callbackOrder === 'show-after-close') { h.page.onShow(); await settle(); }
+    assert.equal(h.page.currentAttempt.attempt.nextStep, 1);
+    await h.advance(60); assert.equal(h.ads.at(-1).type, 'interstitial');
+    h.page.onHide(); await h.close(2); h.page.onShow(); await settle();
+    assert.equal(h.page.data.session.completedRounds, 1);
+    assert.equal(h.ads.filter(item => item.type === 'rewarded').length, 1);
+  });
+}
+
+for (const lostStep of ['before', 'after']) {
+  test(`lost video completion response (${lostStep} commit) survives reload without replaying video`, async t => {
+    const h = fixture(t, { lostStep }); await h.page.load();
+    const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
+    assert.equal(h.page.data.pendingStep, true);
+    const attemptId = h.page.currentAttempt.attempt.id;
+    h.page.onUnload(); h.createPage(); await h.page.load();
+    assert.equal(h.page.currentAttempt.attempt.id, attemptId);
+    assert.equal(h.page.data.pendingStep, false);
+    await h.advance(60); await h.close(2);
+    assert.equal(h.page.data.session.completedRounds, 1);
+    assert.equal(h.ads.filter(ad => ad.type === 'rewarded').length, 1);
+  });
+}
+
+test('a second SDK 2002 automatically retries the same interstitial and a lost round response cannot reset it', async t => {
+  const h = fixture(t, { lostRound: true }); await h.page.load();
+  assert.match(h.page.data.error, /round response lost/); await h.page.load();
+  const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
+  const id = h.page.currentAttempt.attempt.id;
+  await h.advance(60);
+  h.ads.at(-1).handlers.error({ errCode: 2002 }); await settle();
+  assert.equal(h.page.data.adRetryCountdown, 60);
+  await h.advance(60); assert.equal(h.ads.at(-1).type, 'interstitial'); await h.close(2);
+  assert.equal(h.page.data.session.completedRounds, 1);
+  assert.equal(h.state.coinSignin.sessions[0].attempt.id, id);
+  assert.equal(h.ads.filter(ad => ad.type === 'rewarded').length, 1);
+});
+
+test('leaving during the interstitial countdown pauses auto-play; returning resumes and an early video close earns no step', async t => {
+  const h = fixture(t); await h.page.load();
+  let opening = h.page.openSignin(); await settle(); await h.close(2, false); await opening;
+  assert.equal(h.page.currentAttempt.attempt.nextStep, 0);
+  assert.equal(h.calls.filter(call => call.action === 'step').length, 0);
+  opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
+  assert.equal(h.page.currentAttempt.attempt.nextStep, 1);
+  const count = h.ads.length;
+  h.page.onHide(); await h.advance(60);
+  assert.equal(h.ads.length, count);
+  h.page.onShow(); await settle(); assert.equal(h.ads.at(-1).type, 'interstitial');
+  await h.close(2); assert.equal(h.page.data.session.completedRounds, 1);
+});
+
+test('account changes and page unload cannot report the old video as completed', async t => {
+  for (const change of ['account', 'unload']) {
+    const h = fixture(t); await h.page.load();
+    const opening = h.page.openSignin(); await settle();
+    if (change === 'account') h.storage.tgg_user = { id: 'other-user' };
+    else h.page.onUnload();
+    if (change === 'account') await h.close(20);
+    await opening;
+    assert.equal(h.calls.some(call => call.action === 'step'), false);
+    assert.equal(h.state.coinSignin.sessions[0].attempt.nextStep, 0);
+  }
+});
+
+test('expired attempts cannot be resumed or credited; a fresh day never inherits the last day video', async t => {
+  const h = fixture(t); await h.page.load();
+  const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
+  const id = h.page.currentAttempt.attempt.id;
+  h.clock.now += 31 * 60000;
+  const status = await h.request('/api/coin-signin/status'); assert.equal(status.attempt, null);
+  const fresh = await h.request('/api/coin-signin/round', { data: { sessionId: status.session.id, idempotencyKey: 'after-expiry-request' } });
+  assert.notEqual(fresh.attempt.id, id); assert.equal(fresh.attempt.nextStep, 0);
+  h.clock.now = Date.parse('2026-11-29T16:00:00Z');
+  const nextDay = await h.request('/api/coin-signin/status');
+  assert.equal(nextDay.session, null); assert.equal(nextDay.attempt, null);
+});
+
+test('expired unconfirmed reports are discarded so a new attempt is not trapped in verification retries', async t => {
+  const h = fixture(t, { lostStep: 'before' }); await h.page.load();
+  const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
+  assert.equal(h.page.data.pendingStep, true);
+  const oldId = h.page.currentAttempt.attempt.id;
+  h.clock.now += 31 * 60000;
+  await h.page.load();
+  assert.equal(h.page.data.pendingStep, false);
+  assert.equal(h.storage[h.page.storageKey()], undefined);
+  assert.notEqual(h.page.currentAttempt.attempt.id, oldId);
+  assert.equal(h.page.currentAttempt.attempt.nextStep, 0);
+  assert.equal(h.ads.length, 1, 'a fresh rewarded video still needs a tap');
+});
+
+test('pause during an uncertain video report preserves it and continue verifies before showing an interstitial', async t => {
+  const h = fixture(t, { lostStep: 'before' }); await h.page.load();
+  const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
+  h.page.exit(); h.page.confirmExit();
+  assert.ok(h.storage[h.page.storageKey()]); assert.equal(h.page.data.pendingStep, true);
+  await h.advance(60); assert.equal(h.ads.length, 1, 'explicit pause suppresses automatic ads');
+  const continuing = h.page.openSignin(); await settle();
+  assert.equal(h.ads.at(-1).type, 'interstitial');
+  await h.close(2); await continuing;
+  assert.equal(h.page.data.session.completedRounds, 1);
+  assert.equal(h.ads.filter(ad => ad.type === 'rewarded').length, 1);
+});
+
+test('resuming after the first interstitial receipt never auto-plays the next rewarded video', async t => {
+  const h = fixture(t, { lostStep: 'before' });
+  h.state.config.coinSignin.sequence = ['interstitial', 'rewarded', 'interstitial'];
+  const loading = h.page.load(); await settle(); await h.close(2); await loading;
+  assert.equal(h.page.data.pendingStep, true);
+  await h.page.load();
+  assert.equal(h.page.data.pendingStep, false);
+  assert.equal(h.page.currentAttempt.attempt.nextStep, 1);
+  assert.deepEqual(h.ads.map(ad => ad.type), ['interstitial']);
+});

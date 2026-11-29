@@ -22,6 +22,7 @@ function status(state, user, now = Date.now(), provider = verifier) {
   return { ok: true, serverNow: now, date: day(now), balanceCoins: points ? user.points : balance(state, user.id), balancePoints: user.points,
     unit: points ? "积分" : "金币", nativeAdFlow: provider === verifier && verifier.nativeMode(), config: c,
     unavailableReason: unavailable(state, c, provider),
+    attempt: session && !session.claimedAt && session.attempt && !session.attempt.completed && session.attempt.expiresAt > now ? attemptView(session.attempt, c) : null,
     session: session ? { id: session.id, rounds: session.rounds, completedRounds: session.completedRounds, claimed: Boolean(session.claimedAt), claimedAt: session.claimedAt || null,
       nextAt: session.nextAt, rewardCoins: c.rewardCoins } : null };
 }
@@ -94,6 +95,10 @@ async function execute(state, user, action, input = {}, deps = {}) {
     if (reason) return fail(503, reason);
     if (action === "round") {
       if (typeof input.idempotencyKey !== "string" || !/^[a-zA-Z0-9:_-]{8,100}$/.test(input.idempotencyKey)) return fail(400, "获取请求标识无效");
+      // Native ad overlays, reloads and lost responses must not reset a verified video.
+      if (provider === verifier && verifier.nativeMode() && s.attempt && !s.attempt.completed && s.attempt.expiresAt > now) {
+        return { ...status(state, user, now, provider), attempt: attemptView(s.attempt, s.config) };
+      }
       if (s.attempt?.key === input.idempotencyKey) {
         if (s.attempt.expiresAt <= now) return fail(409, "本轮已过期，请重新获取");
         return { ...status(state, user, now, provider), attempt: attemptView(s.attempt, s.config) };

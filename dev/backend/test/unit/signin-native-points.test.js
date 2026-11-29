@@ -120,8 +120,10 @@ test('native ad frequency failures retry the same unfinished step in round one o
       assert.equal(page.data.adRetryCountdown, 60);
       const before = calls.length, attempt = page.currentAttempt.attempt.id;
       await page.getRound();await page.openSignin();assert.equal(calls.length, before, 'cooldown blocks repeated ad requests');
-      page.adRetryAt = Date.now() - 1;page.tick();await page.getRound();
+      page.adRetryAt = Date.now() - 1;page.tick();
+      for (let i = 0; i < 15 && page.data.busy; i++) await new Promise(setImmediate);
       assert.equal(page.currentAttempt.attempt.id, attempt, 'resume the same issued attempt');
+      if (!page.currentAttempt.attempt.completed && page.currentAttempt.attempt.steps[page.currentAttempt.attempt.nextStep].type === 'rewarded') await page.openSignin();
     };
     await page.load();await page.openSignin();
     if (failAt === 2) await recover();

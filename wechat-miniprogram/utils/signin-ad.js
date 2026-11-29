@@ -1,4 +1,6 @@
 // Native lifecycle report; the server binds it to an issued step token.
+let interstitialRetryAt = 0;
+function getSigninAdRetryAt(step) { return step?.type === 'interstitial' ? interstitialRetryAt : 0; }
 function adFailure(result = {}) {
   const code = Number(result?.errCode ?? result?.code);
   const messages = {
@@ -21,9 +23,17 @@ function showSigninAd(step) {
       ad?.offClose?.(closed); ad?.offError?.(failed); ad?.destroy?.();
       error ? reject(error) : resolve(result);
     };
-    const closed = result => finish(step.type === "rewarded" && result?.isEnded !== true ? new Error("激励视频未完整观看，本轮未完成") : null,
-      { closed: true, isEnded: step.type === 'rewarded' ? result?.isEnded === true : undefined });
-    const failed = result => finish(adFailure(result));
+    const closed = result => {
+      // Wait before chaining an interstitial, rather than immediately hitting SDK frequency limits.
+      interstitialRetryAt = Math.max(interstitialRetryAt, Date.now() + 60000);
+      finish(step.type === "rewarded" && result?.isEnded !== true ? new Error("激励视频未完整观看，本轮未完成") : null,
+        { closed: true, isEnded: step.type === 'rewarded' ? result?.isEnded === true : undefined });
+    };
+    const failed = result => {
+      const error = adFailure(result);
+      if (step.type === 'interstitial' && error.retryAfterSeconds) interstitialRetryAt = Math.max(interstitialRetryAt, Date.now() + error.retryAfterSeconds * 1000);
+      finish(error);
+    };
     cancel = () => finish(new Error("本轮已中断，已完成轮数已保留"));
     try {
       if (!step.adUnitId) return finish(new Error("广告位尚未配置"));
@@ -37,4 +47,4 @@ function showSigninAd(step) {
   });
   return { promise, cancel() { cancel(); } };
 }
-module.exports = { showSigninAd };
+module.exports = { showSigninAd, getSigninAdRetryAt };
