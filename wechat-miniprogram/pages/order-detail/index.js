@@ -7,7 +7,7 @@ const shippingNotifications = require("../../utils/shipping-notifications");
 const { createPickupQr } = require("../../utils/pickup-qr");
 const ORDER_LABELS = { pending_payment: "待付款", paid: "已付款", completed: "已完成", cancelled: "已取消", closed: "已关闭", refunding: "退款处理中", refunded: "已退款" };
 const FULFILLMENT_LABELS = { not_started: "尚未安排", pending_pickup: "待自提", picked_up: "已自提", pending_ship: "待配送", shipping: "配送中", delivered: "已送达", cancelled: "已取消" };
-const REFUND_LABELS = { pending_review: "等待退款审核", processing: "退款处理中", refunded: "退款已完成", rejected: "退款未通过", failed: "退款失败，待处理" };
+const REFUND_LABELS = { pending_review: "等待退款审核", approved: "已审核，待退款", sending: "正在提交退款", unknown: "退款结果待核对", refunding: "退款处理中", processing: "退款处理中", refunded: "退款已完成", rejected: "退款未通过", failed: "退款失败，待处理" };
 function nextStep(order) {
   if (order.status === "pending_payment") return "请完成付款；如已付款，请查询结果后再决定是否继续支付。";
   if (order.status === "refunding") return "退款申请已提交，请在下方查看审核和退款进度。";
@@ -21,7 +21,7 @@ function nextStep(order) {
   return "请刷新查看最新订单进度。";
 }
 Page({
-  data: { order: null, pickupQr: null, reason: "", error: "", busy: false, loading: false, needLogin: false },
+  data: { order: null, pickupQr: null, reason: "", refundSelections: {}, refundSelectionCount: 0, error: "", busy: false, loading: false, needLogin: false },
   onLoad(query) { this.id = query.id; },
   async onShow() { await wechatOrders.reconcilePending(); return this.load(); },
   onHide() { this.version = (this.version || 0) + 1; this.setData({ pickupQr: null }); },
@@ -35,16 +35,16 @@ Page({
   async load() {
     const version = this.version = (this.version || 0) + 1;
     const owner = wx.getStorageSync("tgg_user")?.id;
-    if (this.ownerId !== owner) this.setData({ reason: "" });
+    if (this.ownerId !== owner) { this.refundAttempt = null; this.setData({ reason: "" }); }
     this.ownerId = owner;
-    this.setData({ order: null, pickupQr: null, error: "", loading: false, needLogin: false });
+    this.setData({ order: null, pickupQr: null, error: "", loading: false, needLogin: false, refundSelections: {}, refundSelectionCount: 0 });
     if (!this.sameOwner(owner)) { this.setData({ error: "请登录后查看订单", needLogin: true }); return; }
     if (!this.id) { this.setData({ error: "缺少订单编号，请从订单列表重新进入" }); return; }
     this.setData({ loading: true });
     try {
       const order = await request("/api/orders/" + encodeURIComponent(this.id));
       if (!order) throw new Error("订单不存在");
-      order.items = (order.items || []).map(item => ({ ...item, product: { ...(item.product || {}), name: item.product?.name || item.title, image: resolveAssetUrl(item.product?.image || "") } }));
+      order.items = (order.items || []).map(item => ({ ...item, ...(order.refundSummary?.items || []).find(row => row.productId === item.productId), product: { ...(item.product || {}), name: item.product?.name || item.title, image: resolveAssetUrl(item.product?.image || "") } }));
       const refunds = await Promise.all((order.refunds || []).map(refund => request("/api/refunds/" + encodeURIComponent(refund.id)).catch(() => refund)));
       if (version !== this.version || !this.sameOwner(owner)) return;
       // A QR generation failure must not prevent payment/refund progress or the
@@ -57,6 +57,21 @@ Page({
     finally { if (version === this.version) this.setData({ loading: false }); }
   },
   reason(e) { this.setData({ reason: e.detail.value }); },
+  selectRefundItems(e) {
+    if (this.data.busy) return;
+    const selected = {};
+    for (const id of e.detail.value) {
+      const item = this.data.order.items.find(row => row.productId === id);
+      if (item?.refundableQuantity > 0) selected[id] = this.data.refundSelections[id] || 1;
+    }
+    this.setData({ refundSelections: selected, refundSelectionCount: Object.keys(selected).length });
+  },
+  refundQuantity(e) {
+    if (this.data.busy) return;
+    const id = e.currentTarget.dataset.id;
+    if (!Object.prototype.hasOwnProperty.call(this.data.refundSelections, id)) return;
+    this.setData({ refundSelections: { ...this.data.refundSelections, [id]: e.detail.value } });
+  },
   async subscribeShipping() {
     if (!this.canAct() || !this.data.order.shippingNotification?.canSubscribe) return;
     const owner = this.ownerId;
@@ -126,9 +141,23 @@ Page({
   async refund() {
     if (!this.canAct()) return;
     if (!this.data.reason.trim()) return wx.showToast({ title: "请填写退款原因", icon: "none" });
+    const items = Object.entries(this.data.refundSelections).map(([productId, quantity]) => ({ productId, quantity: Number(quantity) })).sort((a, b) => a.productId.localeCompare(b.productId));
+    if (!items.length) return wx.showToast({ title: '请选择需要退货的商品', icon: 'none' });
+    if (items.some(row => !Number.isSafeInteger(row.quantity) || row.quantity <= 0 || row.quantity > (this.data.order.items.find(item => item.productId === row.productId)?.refundableQuantity || 0))) return wx.showToast({ title: '退货数量须为整数且不能超过可退数量', icon: 'none' });
+    const owner = this.ownerId, version = this.version, reason = this.data.reason.trim();
     this.setData({ busy: true });
     try {
-      await request("/api/orders/" + encodeURIComponent(this.id) + "/refunds", { method: "POST", data: { reason: this.data.reason.trim() } });
+      const preview = await request('/api/orders/' + encodeURIComponent(this.id) + '/refund-preview', { method: 'POST', data: { items } });
+      if (!this.sameOwner(owner) || version !== this.version) return;
+      const confirmed = await new Promise(resolve => wx.showModal({ title: '确认所选商品退款退货',
+        content: preview.items.map(row => `${row.title} × ${row.quantity}`).join('\n') + `\n退现金 ¥${Number(preview.refundCashAmount).toFixed(2)}，退积分 ${preview.refundPointAmount}\n含退配送费 ¥${Number(preview.refundDeliveryFee || 0).toFixed(2)}。其余商品继续履约，已交付商品由工作人员跟进退货验收。`,
+        success: result => resolve(result.confirm), fail: () => resolve(false) }));
+      if (!confirmed || !this.sameOwner(owner) || version !== this.version) return;
+      const intent = JSON.stringify({ items, reason });
+      if (!this.refundAttempt || this.refundAttempt.intent !== intent) this.refundAttempt = { intent, key: 'refund:' + Date.now() + ':' + Math.random().toString(36).slice(2) };
+      await request("/api/orders/" + encodeURIComponent(this.id) + "/refunds", { method: "POST", data: { reason, items, idempotencyKey: this.refundAttempt.key } });
+      if (!this.sameOwner(owner)) return;
+      this.refundAttempt = null;
       wx.showToast({ title: "已申请退款" }); await this.load();
     } catch (error) { wx.showToast({ title: error.message, icon: "none" }); }
     finally { this.setData({ busy: false }); }

@@ -10,8 +10,9 @@ const { createException } = require("./exception-rules");
 const { logOrderStatus } = require("./rules");
 const { mockOperationsEnabled, productionLike } = require("../config/runtime-safety");
 const { revokeMembership } = require("./product-membership");
+const refundItems = require('./refund-items');
 
-function createRefundRequest(state, userId, orderId, reason = "用户申请退款") {
+function createRefundRequest(state, userId, orderId, reason = "用户申请退款", input = {}) {
   const order = orderRepository.findById(state, orderId);
   if (!order) return { ok: false, status: 404, error: "订单不存在" };
   if (order.userId !== userId) return { ok: false, status: 403, error: "不能申请他人订单退款" };
@@ -19,27 +20,48 @@ function createRefundRequest(state, userId, orderId, reason = "用户申请退�
   const user = userRepository.findById(state, userId);
   if (!user) return { ok: false, status: 404, error: "用户不存在" };
 
-  const existing = refundRepository.findByOrderId(state, order.id);
-  if (existing) return { ok: true, refundOrder: existing, idempotent: true };
+  if (input.idempotencyKey !== undefined && (typeof input.idempotencyKey !== 'string' || !/^[a-zA-Z0-9:_-]{8,100}$/.test(input.idempotencyKey))) return { ok: false, status: 400, error: '退款请求标识无效' };
+  const sameSelection = refund => JSON.stringify((refund.items || order.items).map(row => [row.productId, row.quantity]).sort()) === JSON.stringify((input.items || refund.items || order.items).map(row => [row?.productId, row?.quantity]).sort());
+  if (input.items !== undefined && !Array.isArray(input.items)) return { ok: false, status: 400, error: '请选择退款商品及数量' };
+  if (input.idempotencyKey && state.refundOrders.some(row => row.idempotencyKey === input.idempotencyKey && (row.orderId !== order.id || row.userId !== userId))) return { ok: false, status: 409, error: '退款请求标识已被其他请求使用' };
+  const replay = input.idempotencyKey && state.refundOrders.find(row => row.orderId === order.id && row.userId === userId && row.idempotencyKey === input.idempotencyKey);
+  if (replay) return sameSelection(replay) ? { ok: true, refundOrder: replay, idempotent: true } : { ok: false, status: 409, error: '退款请求标识已用于其他商品，请刷新' };
+  const existing = state.refundOrders.find(row => row.orderId === order.id && !['rejected', 'refunded'].includes(row.status));
+  if (existing) return input.items === undefined || sameSelection(existing) ? { ok: true, refundOrder: existing, idempotent: true } : { ok: false, status: 409, error: '本订单已有处理中售后，请处理完成后再申请其他商品' };
 
   if (!["paid", "completed"].includes(order.status)) return { ok: false, status: 400, error: "当前订单状态不允许退款" };
 
+  let selection;
+  try { selection = refundItems.quote(state, order, input.items); }
+  catch (error) { return { ok: false, status: 400, error: error.message }; }
   const now = new Date().toISOString();
   const refundOrder = {
     id: nextId("rf"),
     orderId: order.id,
     userId,
-    refundCashAmount: order.cashAmount || 0,
-    refundPointAmount: order.pointAmount || 0,
+    refundCashAmount: selection.refundCashAmount,
+    refundPointAmount: selection.refundPointAmount,
+    refundDeliveryFee: selection.refundDeliveryFee,
+    items: selection.items,
+    partial: !selection.full,
+    previousOrderStatus: order.status,
+    stockRestoreEligible: !order.stationReceivedAt && !(state.stationOrders || []).some(row => row.orderId === order.id && row.receivedAt)
+      && ['not_started', 'pending_ship', 'pending_pickup'].includes(order.fulfillmentStatus),
     status: "pending_review",
     reason,
-    idempotencyKey: `refund:${order.id}`,
+    idempotencyKey: input.idempotencyKey || `refund:${order.id}:${nextId('request')}`,
     createdAt: now,
     updatedAt: now
   };
 
   const previousStatus = order.status;
-  order.status = "refunding";
+  if (selection.allocation) order.refundAllocation ||= selection.allocation;
+  if (!refundItems.remainingItems({ ...state, refundOrders: [...state.refundOrders, refundOrder] }, order).length) order.status = "refunding";
+  order.refundVersion = (order.refundVersion || 0) + 1;
+  const station = (state.stationOrders || []).find(row => row.orderId === order.id);
+  if (station?.receivedAt && order.fulfillmentStatus === 'pending_pickup' && refundOrder.partial) {
+    station.stationStatus = 'exception'; station.exceptionRemark = '部分商品申请退货，请核对剩余商品和包裹后重新收货'; station.exceptionType = 'partial_refund'; order.stationStatus = 'exception';
+  }
   logOrderStatus(state, order, {
     fromStatus: previousStatus,
     toStatus: order.status,
@@ -97,13 +119,19 @@ function approveRefund(state, refundId, options = {}) {
   if (station?.receivedAt) order.stationReceivedAt = station.receivedAt;
   refundOrder.updatedAt = now;
   const previousStatus = order.status;
-  order.status = "refunded";
-  revokeMembership(state, order);
-  if (station) station.stationStatus = "refunded";
-  if (order.fulfillmentType === "pickup") order.stationStatus = "refunded";
-  ticketRepository.resolveLinked(state, "station_exception", order.id, "已退款；实物按退货验收工单处理", "system");
+  const fullyRefunded = refundItems.allRefunded(state, order);
+  order.status = fullyRefunded ? 'refunded' : order.status === 'refunding' ? refundOrder.previousOrderStatus || (order.completedAt ? 'completed' : 'paid') : order.status;
+  const giftDays = refundItems.itemsFor(order, refundOrder).reduce((n, item) => n + item.quantity * Number(order.items.find(row => row.productId === item.productId)?.productSnapshot?.membershipGiftDays || 0), 0);
+  if (fullyRefunded) revokeMembership(state, order);
+  else if (Number.isSafeInteger(giftDays) && giftDays > 0) revokeMembership(state, order, Date.now(), { days: giftDays, refundId: refundOrder.id });
+  if (fullyRefunded) {
+    if (station) station.stationStatus = "refunded";
+    if (order.fulfillmentType === "pickup") order.stationStatus = "refunded";
+    ticketRepository.resolveLinked(state, "station_exception", order.id, "已退款；实物按退货验收工单处理", "system");
+  }
+  order.refundVersion = (order.refundVersion || 0) + 1;
   restoreRefundableStock(state, order, refundOrder, now);
-  if (!shouldRestoreStock(order)) {
+  if (!shouldRestoreStock(order, refundOrder)) {
     ticketRepository.createLinked(state, {
       userId: user.id, type: "customer_service", linkedType: "refund_return", linkedId: refundOrder.id,
       subject: `退款商品去向核对 ${order.id}`,
@@ -117,7 +145,7 @@ function approveRefund(state, refundId, options = {}) {
     fromFulfillmentStatus: order.fulfillmentStatus,
     toFulfillmentStatus: order.fulfillmentStatus,
     operatorType: "admin",
-    reason: "财务审批退款通过"
+    reason: fullyRefunded ? "财务审批退款通过" : "所选商品退款完成，其余商品继续履约"
   });
 
   if (refundOrder.refundPointAmount > 0 && !state.pointLedger.some(entry => entry.idempotencyKey === `refund:${refundOrder.id}:points`)) {
@@ -148,16 +176,16 @@ function approveRefund(state, refundId, options = {}) {
       createdAt: now
     });
   }
-  ticketRepository.resolveLinked(state, "refund", refundOrder.id, shouldRestoreStock(order) ? "退款审批已通过，账务及未出库库存回补已处理" : "退款账务已处理，已出库商品另有工单跟进去向，尚未自动回库", "system");
+  ticketRepository.resolveLinked(state, "refund", refundOrder.id, shouldRestoreStock(order, refundOrder) ? "退款审批已通过，账务及未出库库存回补已处理" : "退款账务已处理，已出库商品另有工单跟进去向，尚未自动回库", "system");
 
   saveState();
   return { ok: true, refundOrder, order };
 }
 
 function restoreRefundableStock(state, order, refundOrder, now) {
-  if (!shouldRestoreStock(order)) return [];
+  if (!shouldRestoreStock(order, refundOrder)) return [];
   const entries = [];
-  for (const item of order.items || []) {
+  for (const item of refundItems.itemsFor(order, refundOrder)) {
     // The reason is already persisted by all store drivers, including SQLite.
     const stockReason = `退款未履约回补 ${order.id} / ${refundOrder.id}`;
     if ((state.inventoryLedger || []).some(entry => entry.productId === item.productId && entry.changeType === "refund_restore" && entry.reason === stockReason)) continue;
@@ -194,7 +222,8 @@ function restoreRefundableStock(state, order, refundOrder, now) {
   return entries;
 }
 
-function shouldRestoreStock(order) {
+function shouldRestoreStock(order, refund) {
+  if (typeof refund?.stockRestoreEligible === 'boolean') return refund.stockRestoreEligible;
   return !order.stationReceivedAt && ["not_started", "pending_pickup", "pending_ship"].includes(order.fulfillmentStatus);
 }
 

@@ -109,8 +109,8 @@ function handleLfwinRefundNotification(state, payload) {
   return refundService.handleRefundNotification(state, payload);
 }
 
-function requestRefund(state, userId, orderId, reason) {
-  return createRefundRequest(state, userId, orderId, reason);
+function requestRefund(state, userId, orderId, reason, input = {}) {
+  return createRefundRequest(state, userId, orderId, reason, input);
 }
 
 module.exports = {

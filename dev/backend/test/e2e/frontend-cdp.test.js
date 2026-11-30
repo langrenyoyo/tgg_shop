@@ -968,7 +968,7 @@ class CDPPage {
       const message = JSON.parse(event.data);
       if (message.method === "Page.javascriptDialogOpening") {
         page.logs.push(`dialog.${message.params?.type || "unknown"}: ${message.params?.message || ""}`);
-        page.send("Page.handleJavaScriptDialog", { accept: true, promptText: "E2E 自动确认" }).catch(() => {});
+        page.send("Page.handleJavaScriptDialog", { accept: true, promptText: /请输入本次退货数量/.test(message.params?.message || '') ? '1' : "E2E 自动确认" }).catch(() => {});
       }
     });
     await page.goto(url);

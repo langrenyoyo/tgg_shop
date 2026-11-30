@@ -27,13 +27,17 @@ function grantMembership(state, order, now = Date.now()) {
 }
 
 // Remove only the unused interval. Later gifts/paid renewals keep their duration.
-function revokeMembership(state, order, now = Date.now()) {
+function revokeMembership(state, order, now = Date.now(), options = {}) {
   const gift = order.membershipGift;
   if (!gift || gift.revokedAt) return;
   const user = state.users.find(item => item.id === order.userId);
   if (!user) throw new Error("回收会员的订单用户不存在");
   const currentEnd = Date.parse(user.memberUntil) || 0;
-  const start = Math.max(now, Date.parse(gift.startsAt));
+  if (options.refundId && (gift.partialRefundIds || []).includes(options.refundId)) return;
+  const remainingDays = Math.max(0, gift.days - (gift.refundedDays || 0));
+  const requestedDays = options.days === undefined ? remainingDays : Math.min(remainingDays, options.days);
+  const partial = requestedDays < remainingDays;
+  const start = Math.max(now, Date.parse(gift.startsAt), Date.parse(gift.endsAt) - requestedDays * DAY);
   const end = Math.min(currentEnd, Date.parse(gift.endsAt));
   const removed = Math.max(0, end - start);
   if (removed > 0) {
@@ -47,10 +51,13 @@ function revokeMembership(state, order, now = Date.now()) {
       next.endsAt = shift(Date.parse(next.endsAt));
     }
   }
-  gift.revokedAt = new Date(now).toISOString();
-  gift.revokedMilliseconds = removed;
+  gift.refundedDays = (gift.refundedDays || 0) + requestedDays;
+  if (options.refundId) (gift.partialRefundIds ||= []).push(options.refundId);
+  if (!partial) gift.revokedAt = new Date(now).toISOString();
+  else gift.endsAt = new Date(Math.max(Date.parse(gift.startsAt), Date.parse(gift.endsAt) - requestedDays * DAY)).toISOString();
+  gift.revokedMilliseconds = (gift.revokedMilliseconds || 0) + removed;
   gift.memberUntilAfterRevoke = user.memberUntil;
-  if (removed > 0) enqueueMembershipSync(state, user, `order:${order.id}:membership-revoke`, now);
+  if (removed > 0) enqueueMembershipSync(state, user, `order:${order.id}:membership-revoke${options.refundId ? ':' + options.refundId : ''}`, now);
 }
 
 module.exports = { GIFT_CATEGORY, isGiftProduct, grantMembership, revokeMembership };

@@ -1518,11 +1518,47 @@ paths:
         "400":
           description: Invalid signature, amount, or payment state
 
+  /api/orders/{orderId}/refund-preview:
+    post:
+      tags: [Orders]
+      summary: Preview refunds for selected original order items and quantities
+      description: Owner-only. Uses original price snapshots and integer cents/points. One active refund per order; historical orders missing reliable snapshots require customer service. Does not reserve quantities or write ledgers. Partial returns retain delivery fees; the final pre-dispatch return includes remaining delivery fees.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [productId, quantity]
+                    properties:
+                      productId:
+                        type: string
+                      quantity:
+                        type: integer
+                        minimum: 1
+      responses:
+        "200":
+          description: Selected item snapshots, refundCashAmount, refundPointAmount and refundDeliveryFee
+        "400":
+          description: Invalid quantities or unavailable historical price snapshots
+        "404":
+          description: Order missing or not owned by caller
+        "409":
+          description: Order state or active refund conflicts
   /api/orders/{orderId}/refunds:
     post:
       tags: [Orders]
       summary: Request refund for current user's order
-      description: Idempotent by active refund request for the same order.
+      description: Reserves selected quantities and refunds their original allocated cents and points after secondary approval. Idempotent by idempotencyKey and selection. One active refund per order, including failed refunds awaiting resolution. Unselected items remain fulfillable. Repeated partial refunds cannot exceed original paid amounts or quantities. Omitting items preserves legacy full-remaining-refund compatibility; missing historical snapshots only allow untouched full-order refunds.
       parameters:
         - $ref: "#/components/parameters/OrderId"
       requestBody:
@@ -1533,6 +1569,22 @@ paths:
               properties:
                 reason:
                   type: string
+                idempotencyKey:
+                  type: string
+                  minLength: 8
+                  maxLength: 100
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [productId, quantity]
+                    properties:
+                      productId:
+                        type: string
+                      quantity:
+                        type: integer
+                        minimum: 1
       responses:
         "201":
           description: Refund request created
@@ -2907,7 +2959,7 @@ paths:
     post:
       tags: [Admin]
       summary: Confirm final return inspection and inventory disposition
-      description: Requires stock:write and a reason. Restock only physically received and accepted quantities. Partial requires exactly one items entry for every original product, with integer restockQuantity between zero and its ordered quantity. Remaining quantities are finalized as no-restock; this is not an incremental receipt. Repeating the same disposition and quantities is idempotent; changing them after completion returns 409.
+      description: Requires stock:write and a reason. Restock only physically received and accepted quantities from this refund, not the entire order. Partial requires exactly one items entry for each product in the refund, with integer restockQuantity between zero and its refunded quantity. Remaining quantities are finalized as no-restock; this is not an incremental receipt. Repeating the same disposition and quantities is idempotent; changing them after completion returns 409. Partial return inspection never clears the remaining order's pickup packages.
       security:
         - AdminBearerAuth: []
       parameters:
@@ -2932,7 +2984,7 @@ paths:
                   minLength: 1
                 items:
                   type: array
-                  description: Required when disposition is partial; include every original order product exactly once.
+                  description: Required when disposition is partial; include every product in this refund exactly once.
                   minItems: 1
                   items:
                     type: object

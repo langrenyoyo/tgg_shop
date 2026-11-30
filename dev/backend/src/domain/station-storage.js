@@ -25,7 +25,7 @@ function preparePackages(state, order, input, record) {
 }
 
 function pickupVersion(order, record) {
-  return crypto.createHash("sha256").update(JSON.stringify({ id: order.id, siteId: order.pickupSiteId || order.siteId, receivedAt: record.receivedAt, items: order.items, packages: packagesFor(record) })).digest("hex");
+  return crypto.createHash("sha256").update(JSON.stringify({ id: order.id, siteId: order.pickupSiteId || order.siteId, receivedAt: record.receivedAt, items: order.items, refundVersion: order.refundVersion || 0, packages: packagesFor(record) })).digest("hex");
 }
 
 module.exports = { packagesFor, preparePackages, pickupVersion };

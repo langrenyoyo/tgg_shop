@@ -50,8 +50,8 @@ function recordReceipt(state, order, job, remote, now) {
   job.receiptConfirmedAt ||= new Date(now).toISOString();
   return true;
 }
-function shippingPayload(order, info, uploadTime) {
-  const description = Array.from((order.items || []).map(item => `${item.title || item.name || '商品'}×${item.quantity}`).join('；')).slice(0, 120).join('');
+function shippingPayload(order, info, uploadTime, state = {}) {
+  const description = Array.from(require('../domain/refund-items').remainingItems(state, order).map(item => `${item.title || item.name || '商品'}×${item.quantity}`).join('；')).slice(0, 120).join('');
   if (!description) throw failure('identity_missing');
   return { order_key: { order_number_type: 2, transaction_id: info.transactionId }, logistics_type: logistics(order),
     delivery_mode: 1, shipping_list: [{ item_desc: description }], upload_time: uploadTime, payer: { openid: info.openId } };
@@ -120,7 +120,7 @@ function createWorker({ state = getState, save = saveState, client = createOrder
             if (job.uploadAttempted) throw failure('uncertain');
             if (!model.fulfilled(order)) return;
             job.uploadTime ||= new Date(now()).toISOString();
-            const payload = shippingPayload(order, info, job.uploadTime);
+            const payload = shippingPayload(order, info, job.uploadTime, current);
             job.uploadAttempted = true; job.status = 'sending';
             await durableSave();
             if (!model.fulfilled(order)) { job.uploadAttempted = false; job.status = 'queued'; await durableSave(); return; }

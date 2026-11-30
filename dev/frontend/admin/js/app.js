@@ -764,7 +764,7 @@ document.body.addEventListener("click", (event) => {
       items = [];
       const summary = [];
       for (const product of ticket.items) {
-        const value = window.prompt(`${product.title || product.productId}：订单数量 ${product.quantity}，请输入实际退回且验收合格的回库数量（0-${product.quantity}）。剩余数量将确认不回库。`, "0");
+        const value = window.prompt(`${product.title || product.productId}：本次退货数量 ${product.quantity}，请输入实际退回且验收合格的回库数量（0-${product.quantity}）。剩余数量将确认不回库。`, "0");
         if (value === null) return;
         const quantity = Number(value);
         if (!/^\d+$/.test(value.trim()) || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > product.quantity) { window.alert("回库数量必须为不超过订单数量的非负整数"); return; }
@@ -773,7 +773,7 @@ document.body.addEventListener("click", (event) => {
       }
       details = `${summary.join("\n")}\n这是最终验收，将关闭退货工单，剩余数量不再回库。如仍待收货，请取消并在全部核对完成后操作。`;
     }
-    const confirmation = requestSensitiveReason("确认退货验收处理", disposition === "partial" ? details : disposition === "restock" ? "确认整单商品已实际退回且全部验收合格。本操作将增加可售库存。" : "确认该退货不增加可售库存，请填写无需退货或损耗处理依据。", "确认处理");
+    const confirmation = requestSensitiveReason("确认退货验收处理", disposition === "partial" ? details : disposition === "restock" ? "确认本次退款单所列商品已实际退回且全部验收合格。本操作只回补本次退货数量。" : "确认该退货不增加可售库存，请填写无需退货或损耗处理依据。", "确认处理");
     if (!confirmation.ok) return;
     api(`/api/admin/refund-returns/${encodeURIComponent(returnAction.dataset.refundReturn)}/resolve`, { method: "POST", body: JSON.stringify({ disposition, items, reason: confirmation.reason }) }).then(loadDashboard).catch(() => renderAdminPage(state));
     return;

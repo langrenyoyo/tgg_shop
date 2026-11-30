@@ -196,11 +196,12 @@ function findRefundByNotification(state, payload) {
   const merchantRefundNo = payload.mch_refund_no || payload.mch_refundno || payload.merchant_refund_no;
   const providerRefundNo = payload.refund_orderid || payload.refundid || payload.refund_no;
   const merchantOrderNo = payload.mch_orderid;
-  return (state.refundOrders || []).find(item =>
+  const matches = (state.refundOrders || []).filter(item =>
     (merchantRefundNo && item.merchantRefundNo === merchantRefundNo)
     || (providerRefundNo && item.providerRefundNo === providerRefundNo)
-    || (merchantOrderNo && item.providerMerchantOrderNo === merchantOrderNo)
+    || (!merchantRefundNo && !providerRefundNo && merchantOrderNo && item.providerMerchantOrderNo === merchantOrderNo)
   );
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function validateProviderIdentity(refund, payload) {

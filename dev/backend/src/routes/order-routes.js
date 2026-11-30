@@ -12,7 +12,7 @@ async function handleOrderRoutes(ctx) {
     return send(ctx.res, result.ok ? 200 : result.status || 400, result.ok ? "success" : "fail", { "Content-Type": "text/plain; charset=utf-8" });
   }
 
-  const ownedOrderMatch = url.pathname.match(/^\/api\/orders\/([^/]+)(?:\/(pay|payments|refunds|cancel|receive))?$/);
+  const ownedOrderMatch = url.pathname.match(/^\/api\/orders\/([^/]+)(?:\/(pay|payments|refunds|refund-preview|cancel|receive))?$/);
   if (ownedOrderMatch && !state.orders.some(order => order.id === ownedOrderMatch[1] && order.userId === user.id)) return send(ctx.res, 404, { error: "订单不存在" });
   if (ownedOrderMatch && req.method === "GET" && !ownedOrderMatch[2]) return send(ctx.res, 200, userOrders.detail(state, user.id, ownedOrderMatch[1]));
   if (ownedOrderMatch && req.method === "POST" && ["cancel", "receive"].includes(ownedOrderMatch[2])) {
@@ -120,10 +120,19 @@ async function handleOrderRoutes(ctx) {
     return send(ctx.res, result.ok ? 200 : result.status || 400, result.ok ? { payment: result.payment, result: result.result, idempotent: result.idempotent } : { error: result.error });
   }
 
+  const previewMatch = url.pathname.match(/^\/api\/orders\/([^/]+)\/refund-preview$/);
+  if (req.method === 'POST' && previewMatch) {
+    const order = state.orders.find(row => row.id === previewMatch[1] && row.userId === user.id);
+    const body = await readBody(req);
+    if (!['paid', 'completed'].includes(order.status)) return send(ctx.res, 409, { error: '当前订单状态不允许申请退款' });
+    if (state.refundOrders.some(row => row.orderId === order.id && !['refunded', 'rejected'].includes(row.status))) return send(ctx.res, 409, { error: '已有处理中售后，请完成后再申请' });
+    try { return send(ctx.res, 200, require('../domain/refund-items').quote(state, order, body.items)); }
+    catch (error) { return send(ctx.res, 400, { error: error.message }); }
+  }
   const refundMatch = url.pathname.match(/^\/api\/orders\/([^/]+)\/refunds$/);
   if (req.method === "POST" && refundMatch) {
     const body = await readBody(req);
-    const result = orderService.requestRefund(state, user.id, refundMatch[1], body.reason);
+    const result = orderService.requestRefund(state, user.id, refundMatch[1], body.reason, body);
     if (result.ok) await saveState();
     return send(ctx.res, result.ok ? 201 : result.status, result.ok ? result.refundOrder : { error: result.error });
   }

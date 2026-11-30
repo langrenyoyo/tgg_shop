@@ -74,9 +74,9 @@ function register(state, userId, orderId, input, { env = process.env, now = Date
   return { ok: true, notification: summary(state, order, env) };
 }
 const limit = (value, length) => Array.from(String(value || '').replace(/[\r\n\t]/g, ' ')).slice(0, length).join('');
-function payload(order, job, now) {
+function payload(order, job, now, state = {}) {
   const time = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(now));
-  const values = { orderNo: order.id, productName: (order.items || []).map(item => item.title || item.name || '商品').join('、') || '积分兑换商品',
+  const values = { orderNo: order.id, productName: require('../domain/refund-items').remainingItems(state, order).map(item => item.title || item.name || '商品').join('、') || '积分兑换商品',
     shippingTime: time, status: order.fulfillmentType === 'pickup' ? '待自提' : '已发货',
     deliveryMethod: order.fulfillmentType === 'pickup' ? '到店自提' : '送货上门', pickupSite: order.pickupSiteSnapshot?.name || '送货上门' };
   return { touser: job.openId, template_id: job.templateId, page: 'pages/order-detail/index?id=' + encodeURIComponent(order.id),
@@ -100,7 +100,7 @@ function createWorker({ state = getState, save = saveState, client = createOrder
         job.status = 'stopped'; await save(); continue;
       }
       if (!configured(current, env) || !client.configured() || job.appId !== client.appId() || !fulfilled(order)) continue;
-      const body = payload(order, job, now());
+      const body = payload(order, job, now(), current);
       // Durable intent before the network call. A crash/timeout has an unknown
       // result: never resend and consume another one-time subscription grant.
       job.status = 'sending'; job.attemptedAt = new Date(now()).toISOString(); await save();

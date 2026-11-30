@@ -28,7 +28,7 @@ function buildReceipt(state, order, printer, { reprint = false } = {}) {
   const lines = [`<CB>${clean(printer.shopName || "TGG Shop", 40)}<BR></CB>`, ...(test ? ["<CB>测试订单，未实际收款<BR></CB>"] : []), ...(reprint ? ["<B>补打联<BR></B>"] : []),
     `订单：${clean(order.id, 100)}<BR>`, `${order.fulfillmentType === "pickup" ? "自提" : "配送"} · ${order.paymentMode === "pure_points" ? "积分兑换" : "商品订单"}<BR>`,
     `下单：${clean(order.createdAt, 30)}<BR>`, separator];
-  for (const item of order.items || []) {
+  for (const item of require('../domain/refund-items').remainingItems(state, order)) {
     const product = (state.products || []).find(p => p.id === item.productId);
     lines.push(`${receiptText(`${item.title || item.name || product?.name || item.productId} 数量：${item.quantity}`, columns)}<BR>`);
     if (product?.locationCode) lines.push(`库位：${clean(product.locationCode, 40)}<BR>`);

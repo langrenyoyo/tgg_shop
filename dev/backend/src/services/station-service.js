@@ -30,7 +30,8 @@ function siteOrderAllowed(account, order) {
 
 function safeOrder(order, station = {}, state = {}) {
   if (!order) return null;
-  const pickingItems = (order.items || []).map((item) => {
+  const items = require('../domain/refund-items').remainingItems(state, order);
+  const pickingItems = items.map((item) => {
     const product = (state.products || []).find((row) => row.id === item.productId) || {};
     return {
       productId: item.productId,
@@ -47,7 +48,8 @@ function safeOrder(order, station = {}, state = {}) {
     id: order.id,
     userId: order.userId,
     userPhone: order.userPhone ? maskPhone(order.userPhone) : "",
-    items: order.items || [],
+    items,
+    refundItems: (order.items || []).map(item => ({ ...item, quantity: item.quantity - (items.find(row => row.productId === item.productId)?.quantity || 0) })).filter(item => item.quantity > 0),
     pickingItems,
     cashAmount: order.cashAmount || 0,
     pointAmount: order.pointAmount || 0,
@@ -62,7 +64,7 @@ function safeOrder(order, station = {}, state = {}) {
     shelfCode: station.shelfCode || "",
     packages: packagesFor(station),
     bagCount: packagesFor(station).reduce((total, row) => total + row.bagCount, 0),
-    itemCount: (order.items || []).reduce((total, row) => total + Number(row.quantity || 0), 0),
+    itemCount: items.reduce((total, row) => total + Number(row.quantity || 0), 0),
     siteName: (state.pickupSites || []).find(site => site.id === orderSiteId(order))?.name || orderSiteId(order),
     receivedAt: station.receivedAt || "",
     holdUntil: station.holdUntil || "",
@@ -85,9 +87,10 @@ function idempotentResult(state, key, account, orderId, action) {
 }
 
 function validateReceivedItems(state, order, receivedItems) {
-  if (receivedItems === undefined) return { ok: true, items: order.items || [] };
-  if (!Array.isArray(receivedItems) || receivedItems.length !== (order.items || []).length) return { ok: false, error: "实收商品明细与订单不一致" };
-  const expected = new Map((order.items || []).map((item) => [String(item.productId), Number(item.quantity)]));
+  const items = require('../domain/refund-items').remainingItems(state, order);
+  if (receivedItems === undefined) return { ok: true, items };
+  if (!Array.isArray(receivedItems) || receivedItems.length !== items.length) return { ok: false, error: "实收商品明细与订单不一致" };
+  const expected = new Map(items.map((item) => [String(item.productId), Number(item.quantity)]));
   for (const item of receivedItems) {
     const productId = String(item?.productId || "");
     const quantity = Number(item?.quantity);

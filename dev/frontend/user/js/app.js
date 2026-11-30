@@ -234,7 +234,25 @@ async function openTask(taskId) {
 
 async function requestRefund(orderId) {
   if (!orderId) return toast("暂无可退款订单");
-  await api(`/api/orders/${orderId}/refunds`, { method: "POST", body: JSON.stringify({ reason: "用户前端申请退款" }) });
+  const order = await api(`/api/orders/${encodeURIComponent(orderId)}`);
+  if (order.refundSummary?.hasPending) return toast('本订单有处理中售后，请等待处理完成');
+  if (order.refundSummary?.pricingError) return toast(order.refundSummary.pricingError);
+  const items = [];
+  for (const item of order.items || []) {
+    const available = order.refundSummary?.items?.find(row => row.productId === item.productId)?.refundableQuantity || 0;
+    if (!available) continue;
+    const raw = window.prompt(`${item.product?.name || item.title}：可退 ${available} 件，请输入本次退货数量（0 表示不退）`, '0');
+    if (raw === null) return;
+    const quantity = Number(raw);
+    if (!/^\d+$/.test(raw.trim()) || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > available) return toast('数量无效，请重新申请');
+    if (quantity) items.push({ productId: item.productId, quantity });
+  }
+  if (!items.length) return toast('未选择退货商品');
+  const reason = window.prompt('请填写退款退货原因', '');
+  if (!reason?.trim()) return;
+  const preview = await api(`/api/orders/${encodeURIComponent(orderId)}/refund-preview`, { method: 'POST', body: JSON.stringify({ items }) });
+  if (!window.confirm(`${preview.items.map(item => `${item.title} × ${item.quantity}`).join('\n')}\n退现金 ¥${preview.refundCashAmount}，退积分 ${preview.refundPointAmount}，含配送费 ¥${preview.refundDeliveryFee || 0}。确认申请？`)) return;
+  await api(`/api/orders/${encodeURIComponent(orderId)}/refunds`, { method: "POST", body: JSON.stringify({ reason: reason.trim(), items, idempotencyKey: `refund:${Date.now()}:${Math.random().toString(36).slice(2)}` }) });
   toast("退款申请已提交，等待财务审核");
   await refreshUser();
   renderPage(state);

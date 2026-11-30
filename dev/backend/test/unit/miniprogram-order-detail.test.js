@@ -88,6 +88,46 @@ test("account switch before payment response prevents native payment invocation"
   assert.equal(paid.length, 0); assert.equal(page.data.busy, false);
 });
 
+async function loadedRefundable(context) {
+  const loading = context.page.load();
+  context.pending.at(-1).resolve({ id: 'order1', status: 'paid', refunds: [],
+    items: [{ productId: 'apple', title: '苹果', quantity: 3 }, { productId: 'banana', title: '香蕉', quantity: 1 }],
+    refundSummary: { items: [{ productId: 'apple', refundableQuantity: 2, refundedQuantity: 1 }, { productId: 'banana', refundableQuantity: 1, refundedQuantity: 0 }] } });
+  await loading; context.page.setData({ reason: '商品破损' });
+  context.page.selectRefundItems({ detail: { value: ['apple'] } });
+  context.page.refundQuantity({ currentTarget: { dataset: { id: 'apple' } }, detail: { value: '1' } });
+}
+test('item refund uses the server quote and submits only confirmed quantities once', async () => {
+  const h = setup(); await loadedRefundable(h);
+  const first = h.page.refund(); await h.page.refund();
+  assert.equal(h.pending.at(-1).url, '/api/orders/order1/refund-preview');
+  assert.equal(JSON.stringify(h.pending.at(-1).options.data.items), JSON.stringify([{ productId: 'apple', quantity: 1 }]));
+  h.pending.at(-1).resolve({ items: [{ title: '苹果', quantity: 1 }], refundCashAmount: 12.35, refundPointAmount: 3, refundDeliveryFee: 0 });
+  await new Promise(setImmediate);
+  assert.equal(h.modals.length, 1); assert.match(h.modals[0].content, /苹果 × 1/); assert.match(h.modals[0].content, /退现金 ¥12.35，退积分 3/);
+  h.modals[0].success({ confirm: true }); await new Promise(setImmediate);
+  assert.equal(h.pending.at(-1).url, '/api/orders/order1/refunds');
+  const body = h.pending.at(-1).options.data;
+  assert.match(body.idempotencyKey, /^refund:/); assert.equal(body.items.length, 1); assert.equal(body.items[0].quantity, 1);
+  h.pending.at(-1).resolve({}); await new Promise(setImmediate);
+  h.pending.at(-1).resolve({ id: 'order1', status: 'paid', items: [], refunds: [] }); await first;
+  assert.equal(h.page.data.busy, false);
+});
+test('invalid quantities, cancellation and owner changes never submit an item refund', async () => {
+  for (const scenario of ['invalid', 'cancel', 'owner']) {
+    const h = setup(); await loadedRefundable(h);
+    if (scenario === 'invalid') h.page.refundQuantity({ currentTarget: { dataset: { id: 'apple' } }, detail: { value: '3' } });
+    const pending = h.page.refund();
+    if (scenario === 'invalid') { await pending; assert.equal(h.pending.length, 1); continue; }
+    h.pending.at(-1).resolve({ items: [{ title: '苹果', quantity: 1 }], refundCashAmount: 12.35, refundPointAmount: 0 });
+    await new Promise(setImmediate);
+    if (scenario === 'owner') h.storage.tgg_user = { id: 'bob' };
+    h.modals[0].success({ confirm: scenario !== 'cancel' }); await pending;
+    assert.equal(h.pending.some(row => row.url.endsWith('/refunds')), false);
+    assert.equal(h.page.data.busy, false);
+  }
+});
+
 const pickupOrder = { id: "order1", status: "paid", fulfillmentType: "pickup", fulfillmentStatus: "pending_pickup", pickupCode: "123456" };
 test("pickup QR appears for a paid pickup order and disappears on refund, handover, delivery and failed refresh", async () => {
   const { page, pending } = setup();

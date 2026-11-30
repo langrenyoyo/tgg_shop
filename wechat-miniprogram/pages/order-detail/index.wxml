@@ -33,6 +33,7 @@
       <view>退款单 {{item.id}}</view>
       <view>{{item.statusText}}</view>
       <view>{{item.refundPointAmount}} 积分 + ¥{{item.refundCashAmount}}</view>
+      <view wx:for="{{item.items}}" wx:for-item="goods" wx:key="productId">{{goods.title || goods.productId}} × {{goods.quantity}}</view>
       <view>{{item.reason}}</view>
     </view>
     <block wx:if="{{order.status !== 'pending_payment'}}"><view wx:if="{{order.fulfillmentType === 'pickup'}}">自提点：{{order.pickupSiteSnapshot.name}}<view>{{order.pickupSiteSnapshot.address}}</view></view>
@@ -48,8 +49,21 @@
       <view class="muted">工作人员核对货物后确认提货，请妥善保管凭证</view>
     </view>
     <view wx:if="{{order.status === 'paid' || order.status === 'completed'}}">
+      <view class="refund-title">按商品申请退款退货</view>
+      <view wx:if="{{order.refundSummary.refundedCashAmount > 0 || order.refundSummary.refundedPointAmount > 0}}" class="muted">累计已退 ¥{{order.refundSummary.refundedCashAmount}}，{{order.refundSummary.refundedPointAmount}} 积分</view>
+      <view wx:if="{{order.refundSummary.hasPending}}" class="muted">本订单有处理中售后，请等待处理完成后再申请其他商品。</view>
+      <view wx:elif="{{order.refundSummary.pricingError}}" class="muted">{{order.refundSummary.pricingError}}。历史订单可联系客服处理。</view>
+      <block wx:else>
+      <checkbox-group bindchange="selectRefundItems">
+        <view wx:for="{{order.items}}" wx:key="productId" class="refund-item">
+          <label><checkbox value="{{item.productId}}" checked="{{refundSelections[item.productId] != null}}" disabled="{{busy || !item.refundableQuantity}}" color="#009e60"/>{{item.product.name}}（可退 {{item.refundableQuantity}}，已退 {{item.refundedQuantity}}）</label>
+          <input wx:if="{{refundSelections[item.productId] != null}}" type="number" value="{{refundSelections[item.productId]}}" data-id="{{item.productId}}" bindinput="refundQuantity" disabled="{{busy}}" placeholder="填写退货数量"/>
+        </view>
+      </checkbox-group>
+      <view class="muted">按原订单实付退回现金及积分。部分退货不退配送费；全部商品未出库前退完时退配送费。金额以确认页面为准。</view>
       <textarea bindinput="reason" value="{{reason}}" disabled="{{busy}}" placeholder="退款原因" />
-      <button bindtap="refund" loading="{{busy}}" disabled="{{busy || loading}}">申请退款</button>
+      <button bindtap="refund" loading="{{busy}}" disabled="{{busy || loading || !refundSelectionCount}}">申请所选商品退款退货</button>
+      </block>
     </view>
   </view>
 </view></scroll-view>

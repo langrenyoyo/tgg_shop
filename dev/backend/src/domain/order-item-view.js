@@ -22,7 +22,7 @@ function orderCounts(state, userId) {
     if (order.status === "pending_payment") counts.pendingPayment++;
     if (order.status === "paid" && order.fulfillmentStatus === "pending_pickup") counts.pendingPickup++;
     if (order.status === "paid" && order.fulfillmentStatus === "shipping") counts.shipping++;
-    if (order.status === "refunding") counts.refunding++;
+    if (order.status === "refunding" || (state.refundOrders || []).some(row => row.orderId === order.id && !['refunded', 'rejected'].includes(row.status))) counts.refunding++;
   }
   return counts;
 }

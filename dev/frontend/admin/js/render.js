@@ -222,7 +222,7 @@ function ordersRows(orders) {
   return simpleTable("订单列表", ["订单号", "用户", "商品", "支付", "履约", "状态", "金额/积分", "微信订单同步", "操作"], orders.map((order) => [
     order.id,
     order.userId,
-    trustedHtml((order.items || []).map((item) => `${escapeHtml(item.title || item.name || item.productId)} x${escapeHtml(item.quantity)}`).join("<br>")),
+    trustedHtml((order.items || []).map((item) => { const refund = order.refundSummary?.items?.find(row => row.productId === item.productId); return `${escapeHtml(item.title || item.name || item.productId)} x${escapeHtml(item.quantity)}${refund?.refundedQuantity ? `（已退 ${escapeHtml(refund.refundedQuantity)}）` : ''}${refund?.refundingQuantity ? `（售后中 ${escapeHtml(refund.refundingQuantity)}）` : ''}`; }).join("<br>") + (order.fulfillmentItems && order.refundSummary?.hasPending ? '<br>售后商品已从待履约数量中扣除，请按剩余商品处理' : '')),
     zh(order.paymentMode, "paymentMode"),
     zh(order.fulfillmentType, "fulfillmentType"),
     trustedHtml(`${badge(order.status)} ${["cancelled", "closed", "refunded"].includes(order.status) ? "" : badge(order.stationStatus === "ready" || order.stationStatus === "received" ? "ready" : order.fulfillmentStatus, "orange")}`),
@@ -296,7 +296,7 @@ function products(state) {
     <section class="table-panel">${simpleTable("退款商品验收", ["退款单", "订单", "商品", "状态", "处理"], (state.refundReturns || []).map(item => [
       item.refundId, item.orderId || "-",
       trustedHtml(item.items.map(product => `${escapeHtml(product.title || product.productId)} x ${escapeHtml(product.quantity)}`).join("<br>")),
-      badge(item.status), ["resolved", "closed"].includes(item.status) ? item.adminReply || "已处理" : gatedAction("stock:write", `<button class="action" data-refund-return="${escapeAttr(item.refundId)}" data-disposition="restock">整单验收回库</button><button class="action" data-refund-return="${escapeAttr(item.refundId)}" data-disposition="partial">分项验收</button><button class="action" data-refund-return="${escapeAttr(item.refundId)}" data-disposition="no_restock">确认不回库</button>`, "无库存权限")
+      badge(item.status), ["resolved", "closed"].includes(item.status) ? item.adminReply || "已处理" : gatedAction("stock:write", `<button class="action" data-refund-return="${escapeAttr(item.refundId)}" data-disposition="restock">本次退货全部回库</button><button class="action" data-refund-return="${escapeAttr(item.refundId)}" data-disposition="partial">分项验收</button><button class="action" data-refund-return="${escapeAttr(item.refundId)}" data-disposition="no_restock">确认不回库</button>`, "无库存权限")
     ]))}</section>
   `;
 }
@@ -638,9 +638,10 @@ function settings(state) {
 }
 
 function refundApprovalRows(state) {
-  return simpleTable("退款审批", ["退款单", "订单", "用户", "现金", "积分", "状态", "操作"], (state.refunds || []).map((item) => [
+  return simpleTable("退款审批", ["退款单", "订单", "退款商品及数量", "用户", "现金", "积分", "状态", "操作"], (state.refunds || []).map((item) => [
     item.id,
     item.orderId,
+    trustedHtml((item.items || []).map(row => `${escapeHtml(row.title || row.productId)} × ${escapeHtml(row.quantity)}`).join('<br>') || '历史整单退款'),
     item.userId,
     `¥${Number(item.refundCashAmount || 0).toFixed(2)}`,
     item.refundPointAmount || 0,
@@ -664,7 +665,7 @@ function approvalRequestsRows(state) {
   return simpleTable("二级审批队列", ["审批单", "动作", "目标", "状态", "原因", "操作"], (state.approvalRequests || []).map((item) => [
     item.id,
     financeActions[item.action] || zh(item.action, "action"),
-    trustedHtml(`${escapeHtml(item.targetType || "-")}<br><span class="muted-text">${escapeHtml(item.targetId || "-")}</span>`),
+    trustedHtml(`${escapeHtml(item.targetType || "-")}<br><span class="muted-text">${escapeHtml(item.targetId || "-")}</span>${item.action === 'refund.approve' ? (() => { const refund = (state.refunds || []).find(row => row.id === item.targetId); return refund ? `<br>${(refund.items || []).map(row => `${escapeHtml(row.title || row.productId)} × ${escapeHtml(row.quantity)}`).join('<br>')}<br>退现金 ¥${Number(refund.refundCashAmount || 0).toFixed(2)}，退积分 ${Number(refund.refundPointAmount || 0)}` : ''; })() : ''}`),
     badge(item.status === "pending" ? "复核中" : item.status, item.status === "pending" ? "orange" : ""),
     item.requestReason || item.reason || "-",
     item.status === "pending" ? trustedHtml(`${gatedAction("approval:review", `<button class="action danger-action" data-approval-id="${escapeAttr(item.id)}" data-approval-action="approve">通过</button>`, "无复核权限")} ${gatedAction("approval:review", `<button class="action" data-approval-id="${escapeAttr(item.id)}" data-approval-action="reject">驳回</button>`, "无复核权限")}`) : "-"

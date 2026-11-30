@@ -691,6 +691,8 @@ function listOrders(state, options = {}) {
   const includePickupCode = options.includePickupCode === true;
   return (state.orders || []).map((order) => {
     const result = clonePlain(order);
+    result.fulfillmentItems = require('../domain/refund-items').remainingItems(state, order);
+    result.refundSummary = require('../domain/refund-items').summary(state, order);
     result.wechatOrderSync = require("../domain/wechat-orders").summary(state, order);
     result.shippingNotification = require("./shipping-notification-service").summary(state, order);
     // The pickup code is a bearer secret. Only fulfillment operators need it;

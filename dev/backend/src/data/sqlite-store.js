@@ -943,6 +943,11 @@ function insertState(database, state) {
       item.reason || null,
       JSON.stringify({
         merchantRefundNo: item.merchantRefundNo || null,
+        items: item.items,
+        partial: item.partial,
+        refundDeliveryFee: item.refundDeliveryFee,
+        previousOrderStatus: item.previousOrderStatus,
+        stockRestoreEligible: item.stockRestoreEligible,
         providerOrderNo: item.providerOrderNo || null,
         providerMerchantOrderNo: item.providerMerchantOrderNo || null,
         providerRefundNo: item.providerRefundNo || null,

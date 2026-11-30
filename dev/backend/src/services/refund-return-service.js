@@ -6,7 +6,7 @@ function listReturns(state) {
   return (state.operationTickets || []).filter(ticket => ticket.linkedType === "refund_return").map(ticket => {
     const refund = state.refundOrders.find(item => item.id === ticket.linkedId);
     const order = state.orders.find(item => item.id === refund?.orderId);
-    return { ...ticket, refundId: ticket.linkedId, orderId: order?.id, items: order?.items || [] };
+    return { ...ticket, refundId: ticket.linkedId, orderId: order?.id, items: order && refund ? require('../domain/refund-items').itemsFor(order, refund) : [] };
   });
 }
 
@@ -16,15 +16,16 @@ async function resolveReturn(state, refundId, input, actor) {
   const order = state.orders.find(item => item.id === refund?.orderId);
   if (!ticket || !refund || !order) return { ok: false, status: 404, error: "退货核对记录不存在" };
   if (refund.status !== "refunded") return { ok: false, status: 409, error: "退款账务尚未完成" };
+  const returnItems = require('../domain/refund-items').itemsFor(order, refund);
   const disposition = input.disposition;
   if (!["restock", "no_restock", "partial"].includes(disposition) || typeof input.reason !== "string" || !input.reason.trim()) return { ok: false, status: 400, error: "请选择回库方式并填写验收或不回库原因" };
-  if (!order.items.length || order.items.some(item => !Number.isSafeInteger(item.quantity) || item.quantity <= 0)) return { ok: false, status: 409, error: "订单商品数量异常，请先核对" };
-  const inspected = disposition === "partial" ? input.items : order.items.map(item => ({ productId: item.productId, restockQuantity: disposition === "restock" ? item.quantity : 0 }));
-  if (!Array.isArray(inspected) || inspected.length !== order.items.length || new Set(inspected.map(item => item?.productId)).size !== inspected.length || inspected.some(item => {
-    const ordered = order.items.find(row => row.productId === item?.productId);
+  if (!returnItems.length || returnItems.some(item => !Number.isSafeInteger(item.quantity) || item.quantity <= 0)) return { ok: false, status: 409, error: "退货商品数量异常，请先核对" };
+  const inspected = disposition === "partial" ? input.items : returnItems.map(item => ({ productId: item.productId, restockQuantity: disposition === "restock" ? item.quantity : 0 }));
+  if (!Array.isArray(inspected) || inspected.length !== returnItems.length || new Set(inspected.map(item => item?.productId)).size !== inspected.length || inspected.some(item => {
+    const ordered = returnItems.find(row => row.productId === item?.productId);
     return !ordered || !Number.isSafeInteger(item.restockQuantity) || item.restockQuantity < 0 || item.restockQuantity > ordered.quantity;
   })) return { ok: false, status: 400, error: "请逐项填写合法回库数量，不能遗漏、重复或超出原订单数量" };
-  const items = inspected.map(item => ({ productId: item.productId, restockQuantity: item.restockQuantity, noRestockQuantity: order.items.find(row => row.productId === item.productId).quantity - item.restockQuantity })).sort((a, b) => a.productId.localeCompare(b.productId));
+  const items = inspected.map(item => ({ productId: item.productId, restockQuantity: item.restockQuantity, noRestockQuantity: returnItems.find(row => row.productId === item.productId).quantity - item.restockQuantity })).sort((a, b) => a.productId.localeCompare(b.productId));
   const key = `refund_return:${refundId}`;
   const existing = (state.adminOperationLogs || []).find(item => item.idempotencyKey === key);
   if (existing) {
@@ -49,7 +50,7 @@ async function resolveReturn(state, refundId, input, actor) {
   const reply = `${disposition === "restock" ? "整单商品已验收回库" : disposition === "partial" ? "分项验收完成" : "确认不增加可售库存"}：${input.reason.trim()}；${items.map(item => `${item.productId} 回库 ${item.restockQuantity}，不回库 ${item.noRestockQuantity}`).join("；")}`;
   tickets.resolveLinked(state, "refund_return", refundId, reply, actor.role?.id || actor.id);
   const station = (state.stationOrders || []).find(item => item.orderId === order.id);
-  if (station) { station.stationStatus = "returned"; station.shelfCode = ""; station.returnedAt = new Date().toISOString(); }
+  if (station && require('../domain/refund-items').allRefunded(state, order)) { station.stationStatus = "returned"; station.shelfCode = ""; station.returnedAt = new Date().toISOString(); }
   state.adminOperationLogs ||= [];
   state.adminOperationLogs.unshift({ id: nextId("op"), adminId: actor.adminId || null, roleId: actor.role?.id || actor.id, action: "refund.return.resolve", targetType: "refund", targetId: refundId, reason: input.reason.trim(), idempotencyKey: key, before: {}, after: { disposition, orderId: order.id, items }, createdAt: new Date().toISOString() });
   await saveState();
