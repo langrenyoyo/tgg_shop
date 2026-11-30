@@ -31,5 +31,4 @@
     <button bindtap="queryPayment" data-pay-no="{{item.payNo}}" disabled="{{busy || loading}}">已付款，查询结果</button>
   </view>
   <tgg-ad-slot kind="feed"/>
-  <tgg-ad-slot/>
 </view>

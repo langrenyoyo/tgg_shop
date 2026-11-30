@@ -58,7 +58,7 @@ test('new sign-in rewards enter spendable points once without inviter commission
   assert.equal(f.state.pointLedger[0].points, 10); assert.equal(f.state.pointLedger[0].changeType, 'signin_reward');
   assert.deepEqual(f.state.users.slice(1).map(u => u.points), beforeUsers.slice(1));
 });
-test('mini-program uses entry interstitial then user-triggered rewarded and interstitial, keeping 20-second server cooldown', async t => {
+test('entry and round cooldown never start ads; sign-in taps play the configured sequence', async t => {
   const f = native(t), storage = { tgg_user: { id: f.user.id }, tgg_token: 'test-only' }, ads = [], calls = [];
   const root = path.resolve(__dirname, '../../../../wechat-miniprogram'); let page;
   vm.runInNewContext(fs.readFileSync(path.join(root, 'pages/coin-signin/index.js'), 'utf8'), {
@@ -71,12 +71,12 @@ test('mini-program uses entry interstitial then user-triggered rewarded and inte
     } } : { showSigninAd: step => { ads.push(step.type); f.deps.now += 2000; return { promise: Promise.resolve({ closed: true, isEnded: true }), cancel() {} }; } }
   });
   page.setData = values => Object.assign(page.data, values); page.owner = f.user.id; page.hidden = false;
-  await page.load(); assert.deepEqual(ads, ['interstitial']);assert.equal(page.data.busy, false);assert.equal(page.data.sheet, '');
+  await page.load(); assert.deepEqual(ads, []);assert.equal(page.data.busy, false);assert.equal(page.data.sheet, '');
   await page.openSignin(); assert.deepEqual(ads, ['interstitial', 'rewarded', 'interstitial']);assert.equal(page.data.session.completedRounds, 1);assert.equal(page.data.countdown, 20);
   await page.openSignin();assert.equal(ads.length, 3);
   f.deps.now += 20000;page.offset = f.deps.now - Date.now();page.tick();
   for (let i = 0; i < 10 && page.data.busy; i++) await new Promise(setImmediate);
-  assert.deepEqual(ads, ['interstitial', 'rewarded', 'interstitial', 'interstitial']);
+  assert.deepEqual(ads, ['interstitial', 'rewarded', 'interstitial']);
   await page.openSignin();assert.equal(page.data.session.completedRounds, 2);
   await page.claim();assert.equal(page.data.sheet, 'success');assert.equal(f.state.pointLedger.filter(e => e.changeType === 'signin_reward').length, 1);
   assert.equal(calls.filter(url => url.endsWith('/begin')).length, 6);
@@ -129,7 +129,8 @@ test('native ad frequency failures retry the same unfinished step in round one o
     if (failAt === 2) await recover();
     assert.equal(page.data.session.completedRounds, 1);
     await nextRound();
-    if (failAt === 3) await recover();else await page.openSignin();
+    await page.openSignin();
+    if (failAt === 3) await recover();
     if (failAt === 5) await recover();
     assert.equal(page.data.session.completedRounds, 2, 'round two can complete after the failed step is retried');
     assert.equal(calls.filter(url => url.endsWith('/round')).length, 2);
@@ -137,7 +138,7 @@ test('native ad frequency failures retry the same unfinished step in round one o
     await page.claim();await page.claim();assert.equal(f.state.pointLedger.filter(entry => entry.changeType === 'signin_reward').length, 1);
   }
 });
-test('ad slots keep requested positions with at most one banner per page', () => {
+test('pages keep one static ad slot and prefer feed where both formats existed', () => {
   const root = path.resolve(__dirname, '../../../../wechat-miniprogram/pages');
   const read = page => fs.readFileSync(path.join(root, page, 'index.wxml'), 'utf8');
   const home = read('home'); assert.ok(home.indexOf('<tgg-ad-slot') < home.indexOf('class="greet"'));assert.ok(home.indexOf('class="greet"') < home.indexOf('aria-label="商城公告"'));
@@ -145,10 +146,10 @@ test('ad slots keep requested positions with at most one banner per page', () =>
   for (const page of fs.readdirSync(root)) {
     const template = path.join(root, page, 'index.wxml');
     if (!fs.existsSync(template)) continue;
-    const banners = (fs.readFileSync(template, 'utf8').match(/<tgg-ad-slot\b[^>]*>/g) || []).filter(tag => !/\bkind="feed"/.test(tag));
-    assert.ok(banners.length <= 1, `${page} must not contain duplicate banners`);
+    const slots = fs.readFileSync(template, 'utf8').match(/<tgg-ad-slot\b[^>]*>/g) || [];
+    assert.ok(slots.length <= 1, `${page} must not contain multiple static ad slots`);
   }
-  const signin = read('coin-signin');assert.match(signin, /^<view class="signin-page">\s*<tgg-ad-slot\/>/);
+  for (const page of ['coin-signin', 'membership']) assert.doesNotMatch(read(page), /<tgg-ad-slot\s*\/>/);
   for (const page of ['customer-service', 'membership', 'coin-signin']) assert.match(read(page), /<tgg-ad-slot kind="feed"\/>/);
   assert.ok(read('invite').indexOf('<tgg-ad-slot') < read('invite').indexOf('邀请有礼'));assert.doesNotMatch(read('tasks'), /攒积分，兑好物/);
 });

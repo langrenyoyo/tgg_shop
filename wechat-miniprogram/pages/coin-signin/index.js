@@ -10,7 +10,13 @@ Page({
     if (owner !== this.owner) { this.currentAttempt = null; this.autoResumeAttemptId = null; this.adRetryAt = 0; }
     this.hidden = false; this.adLifecycleHidden = false; this.owner = owner; clearInterval(this.timer);
     // An ad's own hide/show cycle must not cancel or reload the active callback chain.
-    if (!returningFromAd || !this.data.busy) this.load();
+    if (!returningFromAd || !this.data.busy) {
+      const restored = this.load(), version = this.version;
+      if (returningFromAd) restored.then(() => {
+        const attempt = this.currentAttempt?.attempt;
+        if (this.valid(version, owner) && !this.data.error && !this.data.pendingStep && attempt?.steps[attempt.nextStep]?.type === 'interstitial') this.prepareEntry(true);
+      });
+    }
     this.timer = setInterval(() => this.tick(), 1000);
   },
   onHide() {
@@ -19,6 +25,7 @@ Page({
     }
     this.hidden = true; this.version = (this.version || 0) + 1; clearInterval(this.timer); this.adTask?.cancel();
     this.roundKey = null;
+    this.autoResumeAttemptId = null;
     if (!this.data.nativeAdFlow) wx.removeStorageSync(this.storageKey());
     this.currentAttempt = null;
     this.setData({ busy: false, pendingStep: false });
@@ -57,7 +64,6 @@ Page({
     else wx.disableAlertBeforeUnload?.();
   },
   tick() {
-    const previous = this.data.countdown;
     const previousRetry = this.data.adRetryCountdown;
     this.setData({ countdown: Math.max(0, Math.ceil(((this.data.session?.nextAt || 0) - Date.now() - (this.offset || 0)) / 1000)),
       adRetryCountdown: Math.max(0, Math.ceil(((this.adRetryAt || 0) - Date.now()) / 1000)) });
@@ -65,8 +71,6 @@ Page({
       && this.data.sheet !== 'exit' && !this.data.countdown && this.data.nativeAdFlow && !this.data.needLogin && !this.data.unavailableReason) {
       this.prepareEntry(true); return;
     }
-    if (previous > 0 && this.data.countdown === 0 && !this.data.adRetryCountdown && !this.data.error && this.data.nativeAdFlow && !this.data.busy && !this.hidden && !this.disposed
-      && this.data.session && this.data.session.completedRounds < this.data.session.rounds) this.prepareEntry();
   },
   async load() {
     const version = this.version = (this.version || 0) + 1, owner = this.owner;
@@ -75,8 +79,7 @@ Page({
     try { const status = await request("/api/coin-signin/status"); if (this.valid(version, owner)) this.apply(status); }
     catch (error) { if (!this.handleLoginRequired(error, version, owner) && this.valid(version, owner)) this.setData({ error: error.message }); }
     finally { if (!this.disposed && version === this.version) this.setData({ loading: false }); }
-    if (this.valid(version, owner) && this.data.nativeAdFlow && !this.data.unavailableReason && !this.data.error
-      && !this.data.session?.claimed && !this.data.countdown && (!this.data.session || this.data.session.completedRounds < this.data.session.rounds)) await this.prepareEntry();
+    // Entry and refresh only restore progress. Ads begin after an explicit sign-in tap.
   },
   login() { wx.navigateTo({ url: "/pages/login/index" }); },
   async openSignin() {

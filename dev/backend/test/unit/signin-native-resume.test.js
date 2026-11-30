@@ -90,6 +90,19 @@ test('one video plus interstitial completes each round; cooldown automatically r
   assert.equal(h.state.pointLedger.filter(row => row.changeType === 'signin_reward').length, 1);
 });
 
+test('entry, refresh and reentry never request or show an initial interstitial, including legacy sequences', async t => {
+  const h = fixture(t);
+  h.state.config.coinSignin.sequence = ['interstitial', 'rewarded', 'interstitial'];
+  await h.page.load(); await h.page.load();
+  h.page.onHide(); h.page.onShow(); await settle(); await h.advance(120);
+  assert.equal(h.ads.length, 0);
+  assert.equal(h.calls.every(call => call.action === 'status'), true);
+  assert.equal(h.state.coinSignin.sessions.length, 0);
+  const opening = h.page.openSignin(); await settle();
+  assert.equal(h.ads.at(-1).type, 'interstitial', 'configured round ads remain available after a sign-in tap');
+  h.page.onUnload(); await opening;
+});
+
 test('native round and status resume the same verified video across refresh and a second client', async t => {
   const h = fixture(t); await h.page.load();
   const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
@@ -101,8 +114,10 @@ test('native round and status resume the same verified video across refresh and 
   assert.doesNotMatch(JSON.stringify(status), /completionToken|receiptId|beganAt/);
   h.page.onUnload(); h.createPage(); await h.page.load();
   assert.equal(h.page.currentAttempt.attempt.id, attemptId);
-  assert.equal(h.page.data.autoResumeInterstitial, true);
-  await h.advance(60); assert.equal(h.ads.at(-1).type, 'interstitial'); await h.close(2);
+  assert.equal(h.page.data.autoResumeInterstitial, false);
+  await h.advance(60); assert.equal(h.ads.length, 1, 'reentry never auto-plays an interstitial');
+  const continuing = h.page.openSignin(); await settle();
+  assert.equal(h.ads.at(-1).type, 'interstitial'); await h.close(2); await continuing;
   assert.equal(h.page.data.session.completedRounds, 1);
   assert.equal(h.ads.filter(ad => ad.type === 'rewarded').length, 1);
 });
@@ -131,8 +146,9 @@ for (const lostStep of ['before', 'after']) {
     const attemptId = h.page.currentAttempt.attempt.id;
     h.page.onUnload(); h.createPage(); await h.page.load();
     assert.equal(h.page.currentAttempt.attempt.id, attemptId);
-    assert.equal(h.page.data.pendingStep, false);
-    await h.advance(60); await h.close(2);
+    assert.equal(h.page.data.pendingStep, true);
+    await h.advance(60); assert.equal(h.ads.length, 1, 'reload waits for a sign-in tap');
+    const continuing = h.page.openSignin(); await settle(); await h.close(2); await continuing;
     assert.equal(h.page.data.session.completedRounds, 1);
     assert.equal(h.ads.filter(ad => ad.type === 'rewarded').length, 1);
   });
@@ -140,7 +156,7 @@ for (const lostStep of ['before', 'after']) {
 
 test('a second SDK 2002 automatically retries the same interstitial and a lost round response cannot reset it', async t => {
   const h = fixture(t, { lostRound: true }); await h.page.load();
-  assert.match(h.page.data.error, /round response lost/); await h.page.load();
+  await h.page.openSignin(); assert.match(h.page.data.error, /round response lost/); await h.page.load();
   const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
   const id = h.page.currentAttempt.attempt.id;
   await h.advance(60);
@@ -152,7 +168,7 @@ test('a second SDK 2002 automatically retries the same interstitial and a lost r
   assert.equal(h.ads.filter(ad => ad.type === 'rewarded').length, 1);
 });
 
-test('leaving during the interstitial countdown pauses auto-play; returning resumes and an early video close earns no step', async t => {
+test('leaving during the interstitial countdown pauses auto-play; returning needs a tap and an early close earns no step', async t => {
   const h = fixture(t); await h.page.load();
   let opening = h.page.openSignin(); await settle(); await h.close(2, false); await opening;
   assert.equal(h.page.currentAttempt.attempt.nextStep, 0);
@@ -162,8 +178,9 @@ test('leaving during the interstitial countdown pauses auto-play; returning resu
   const count = h.ads.length;
   h.page.onHide(); await h.advance(60);
   assert.equal(h.ads.length, count);
-  h.page.onShow(); await settle(); assert.equal(h.ads.at(-1).type, 'interstitial');
-  await h.close(2); assert.equal(h.page.data.session.completedRounds, 1);
+  h.page.onShow(); await settle(); assert.equal(h.ads.length, count);
+  const continuing = h.page.openSignin(); await settle(); assert.equal(h.ads.at(-1).type, 'interstitial');
+  await h.close(2); await continuing; assert.equal(h.page.data.session.completedRounds, 1);
 });
 
 test('account changes and page unload cannot report the old video as completed', async t => {
@@ -201,8 +218,8 @@ test('expired unconfirmed reports are discarded so a new attempt is not trapped 
   await h.page.load();
   assert.equal(h.page.data.pendingStep, false);
   assert.equal(h.storage[h.page.storageKey()], undefined);
-  assert.notEqual(h.page.currentAttempt.attempt.id, oldId);
-  assert.equal(h.page.currentAttempt.attempt.nextStep, 0);
+  assert.equal(h.page.currentAttempt, null);
+  assert.equal(h.state.coinSignin.sessions[0].attempt.id, oldId, 'entry does not request another attempt');
   assert.equal(h.ads.length, 1, 'a fresh rewarded video still needs a tap');
 });
 
@@ -222,10 +239,11 @@ test('pause during an uncertain video report preserves it and continue verifies 
 test('resuming after the first interstitial receipt never auto-plays the next rewarded video', async t => {
   const h = fixture(t, { lostStep: 'before' });
   h.state.config.coinSignin.sequence = ['interstitial', 'rewarded', 'interstitial'];
-  const loading = h.page.load(); await settle(); await h.close(2); await loading;
+  await h.page.load(); assert.equal(h.ads.length, 0);
+  const opening = h.page.openSignin(); await settle(); await h.close(2); await opening;
   assert.equal(h.page.data.pendingStep, true);
   await h.page.load();
-  assert.equal(h.page.data.pendingStep, false);
-  assert.equal(h.page.currentAttempt.attempt.nextStep, 1);
+  assert.equal(h.page.data.pendingStep, true);
+  assert.equal(h.page.currentAttempt.attempt.nextStep, 0);
   assert.deepEqual(h.ads.map(ad => ad.type), ['interstitial']);
 });
