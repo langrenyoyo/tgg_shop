@@ -1,5 +1,5 @@
 const defaults = Object.freeze({ enabled: false, minRounds: 2, maxRounds: 4, intervalSeconds: 20, rewardCoins: 10,
-  sequence: ["interstitial", "rewarded", "interstitial"], bannerAdUnitId: "", feedAdUnitId: "", interstitialAdUnitId: "", rewardedAdUnitId: "" });
+  sequence: ["interstitial", "rewarded"], bannerAdUnitId: "", feedAdUnitId: "", interstitialAdUnitId: "", rewardedAdUnitId: "" });
 const adFields = ["bannerAdUnitId", "feedAdUnitId", "interstitialAdUnitId", "rewardedAdUnitId"];
 function config(state) { return { ...defaults, ...(state.config.coinSignin || {}) }; }
 function validate(value) {

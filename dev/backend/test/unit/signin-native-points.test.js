@@ -8,6 +8,7 @@ function native(t) {
   t.after(() => { if (previous === undefined) delete process.env.SIGNIN_AD_VERIFICATION_MODE; else process.env.SIGNIN_AD_VERIFICATION_MODE = previous; });
   const state = createSeed(), user = state.users[0];
   state.config.coinSignin = { ...structuredClone(rules.defaults), enabled: true, rewardAsset: 'points', minRounds: 2, maxRounds: 2,
+    sequence: ['interstitial', 'rewarded', 'interstitial'],
     rewardedAdUnitId: 'adunit-rewarded01', interstitialAdUnitId: 'adunit-interstitial01' };
   state.coinSignin = { sessions: [], ledger: [] };
   const deps = { now: Date.parse('2026-11-26T03:00:00Z'), persist: async () => {} };

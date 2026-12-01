@@ -45,6 +45,7 @@ function pageHarness(options = {}) {
   const state = createSeed(), user = state.users[0];
   state.coinSignin = { sessions: [], ledger: [] };
   state.config.coinSignin = { ...structuredClone(defaults), enabled: !options.disabled, minRounds: 2, maxRounds: 2, intervalSeconds: 0,
+    sequence: ['interstitial', 'rewarded', 'interstitial'],
     rewardedAdUnitId: 'adunit-rewarded01', interstitialAdUnitId: 'adunit-interstitial01' };
   const deps = { persist: async () => {}, verifier: { configured: () => true, verify: async c => ({ receiptId: c.stepId }) } };
   const storage = { tgg_user: { id: user.id }, tgg_token: 'token' }, calls = []; let page, ads = 0, failResponse = options.failResponse;

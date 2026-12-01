@@ -7,14 +7,15 @@ Page({
   onShow() {
     const owner = wx.getStorageSync("tgg_user")?.id;
     const returningFromAd = this.adLifecycleHidden && owner === this.owner && Boolean(wx.getStorageSync("tgg_token"));
-    if (owner !== this.owner) { this.currentAttempt = null; this.autoResumeAttemptId = null; this.adRetryAt = 0; }
+    if (owner !== this.owner) { this.currentAttempt = null; this.autoResumeAttemptId = null; this.userInitiatedAttemptId = null; this.adRetryAt = 0; }
     this.hidden = false; this.adLifecycleHidden = false; this.owner = owner; clearInterval(this.timer);
     // An ad's own hide/show cycle must not cancel or reload the active callback chain.
     if (!returningFromAd || !this.data.busy) {
-      const restored = this.load(), version = this.version;
+      const restored = this.load(returningFromAd), version = this.version;
       if (returningFromAd) restored.then(() => {
         const attempt = this.currentAttempt?.attempt;
-        if (this.valid(version, owner) && !this.data.error && !this.data.pendingStep && attempt?.steps[attempt.nextStep]?.type === 'interstitial') this.prepareEntry(true);
+        if (this.valid(version, owner) && !this.data.error && !this.data.pendingStep && attempt
+          && (attempt.steps[attempt.nextStep]?.type === 'interstitial' || this.userInitiatedAttemptId === attempt.id)) this.prepareEntry(true);
       });
     }
     this.timer = setInterval(() => this.tick(), 1000);
@@ -26,6 +27,7 @@ Page({
     this.hidden = true; this.version = (this.version || 0) + 1; clearInterval(this.timer); this.adTask?.cancel();
     this.roundKey = null;
     this.autoResumeAttemptId = null;
+    this.userInitiatedAttemptId = null;
     if (!this.data.nativeAdFlow) wx.removeStorageSync(this.storageKey());
     this.currentAttempt = null;
     this.setData({ busy: false, pendingStep: false });
@@ -36,7 +38,7 @@ Page({
   handleLoginRequired(error, version, owner) {
     const currentOwner = wx.getStorageSync("tgg_user")?.id;
     if (error.statusCode !== 401 || !this.currentView(version, owner) || (currentOwner && currentOwner !== owner)) return false;
-    this.adTask?.cancel(); this.adTask = null; this.roundKey = null; this.currentAttempt = null; this.autoResumeAttemptId = null; this.adRetryAt = 0;
+    this.adTask?.cancel(); this.adTask = null; this.roundKey = null; this.currentAttempt = null; this.autoResumeAttemptId = null; this.userInitiatedAttemptId = null; this.adRetryAt = 0;
     wx.removeStorageSync(this.storageKey());
     wx.disableAlertBeforeUnload?.();
     this.setData({ loading: false, busy: false, needLogin: true, error: "登录已失效，请重新登录后继续签到", session: null, config: {}, balanceCoins: 0,
@@ -72,7 +74,8 @@ Page({
       this.prepareEntry(true); return;
     }
   },
-  async load() {
+  async load(preserveRound = false) {
+    if (preserveRound !== true) this.userInitiatedAttemptId = null;
     const version = this.version = (this.version || 0) + 1, owner = this.owner;
     this.setData({ loading: true, busy: false, error: "", session: null, sheet: "", pendingStep: false, balanceCoins: 0, config: {}, needLogin: false });
     if (!owner || !wx.getStorageSync("tgg_token")) { this.setData({ loading: false, needLogin: true, error: "请登录后签到" }); return; }
@@ -113,6 +116,7 @@ Page({
         if (!alive()) return;
         this.roundKey = null;
       }
+      if (!entryOnly) this.userInitiatedAttemptId = result.attempt.id;
       return this.playAttempt(result, alive, entryOnly);
     });
   },
@@ -148,7 +152,7 @@ Page({
       if (!alive()) return;
       const step = result.attempt.steps[result.attempt.nextStep];
       this.currentAttempt = result;
-      if (this.data.nativeAdFlow && entryOnly && step.type === 'rewarded') {
+      if (this.data.nativeAdFlow && entryOnly && step.type === 'rewarded' && this.userInitiatedAttemptId !== result.attempt.id) {
         this.currentAttempt = result;
         return { result, sheet: '' };
       }
@@ -185,7 +189,7 @@ Page({
       wx.removeStorageSync(this.storageKey()); this.setData({ pendingStep: false });
       this.apply(result);
     }
-    this.autoResumeAttemptId = null; this.adRetryAt = 0; this.setData({ autoResumeInterstitial: false, stepProgress: '' });
+    this.autoResumeAttemptId = null; this.userInitiatedAttemptId = null; this.adRetryAt = 0; this.setData({ autoResumeInterstitial: false, stepProgress: '' });
     return { result, sheet: this.data.nativeAdFlow && result.session.completedRounds < result.session.rounds ? '' : "progress" };
   },
   async retryVerification(entryOnly = false) {
@@ -196,6 +200,7 @@ Page({
       if (!alive()) return;
       wx.removeStorageSync(this.storageKey()); this.setData({ pendingStep: false });
       this.currentAttempt = result;
+      if (entryOnly !== true) this.userInitiatedAttemptId = result.attempt.id;
       return this.playAttempt(result, alive, entryOnly === true);
     });
   },
@@ -217,7 +222,7 @@ Page({
   },
   confirmExit() {
     this.version = (this.version || 0) + 1; this.adTask?.cancel(); this.roundKey = null;
-    this.currentAttempt = null; this.autoResumeAttemptId = null; this.adRetryAt = 0;
+    this.currentAttempt = null; this.autoResumeAttemptId = null; this.userInitiatedAttemptId = null; this.adRetryAt = 0;
     if (!this.data.nativeAdFlow) wx.removeStorageSync(this.storageKey());
     this.setData({ sheet: "", busy: false, pendingStep: this.data.nativeAdFlow && Boolean(wx.getStorageSync(this.storageKey())), error: "", adLabel: "", adRetryCountdown: 0,
       autoResumeInterstitial: false, stepProgress: this.data.nativeAdFlow ? this.data.stepProgress : '' });

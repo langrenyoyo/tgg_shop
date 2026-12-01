@@ -1,5 +1,5 @@
 export function signinSettings(state, escape, can) {
-  const c = { enabled: false, minRounds: 2, maxRounds: 4, intervalSeconds: 20, rewardCoins: 10, sequence: ["interstitial", "rewarded", "interstitial"], ...(state.config?.coinSignin || {}) };
+  const c = { enabled: false, minRounds: 2, maxRounds: 4, intervalSeconds: 20, rewardCoins: 10, sequence: ["interstitial", "rewarded"], ...(state.config?.coinSignin || {}) };
   const input = (label, key, min, max) => `<label>${label}<input type="number" name="${key}" min="${min}" max="${max}" step="1" required value="${escape(c[key])}"></label>`;
   return `<section class="panel"><div class="panel-head"><h2>签到设置</h2><span>完整完成全部轮次后发放固定积分</span></div>
     ${state.configError ? `<p role="alert">${escape(state.configError)}</p>` : ""}
@@ -8,7 +8,7 @@ export function signinSettings(state, escape, can) {
     <label class="check"><input type="checkbox" name="enabled" ${c.enabled ? "checked" : ""}>开启积分签到</label>
     ${input("最少轮数（包含下限）", "minRounds", 1, 10)}${input("最多轮数（包含上限）", "maxRounds", 1, 10)}
     ${input("轮间倒计时 / 秒", "intervalSeconds", 0, 300)}${input("签到固定奖励 / 积分", "rewardCoins", 1, 100000)}
-    <label>每轮广告顺序<textarea name="sequence" rows="3" required>${escape(c.sequence.join(","))}</textarea><small>按先后顺序填写：interstitial 为插屏，rewarded 为激励视频。默认 interstitial,rewarded,interstitial；1–6 个，至少包含一个激励。</small></label>
+    <label>每轮广告顺序<textarea name="sequence" rows="3" required>${escape(c.sequence.join(","))}</textarea><small>按先后顺序填写：interstitial 为插屏，rewarded 为激励视频。默认 interstitial,rewarded（一插一激）；1–6 个，至少包含一个激励。用户点击签到后开始，进入页面不自动弹广告。插屏关闭后可接激励视频；下一轮插屏仍受微信限频限制。</small></label>
     ${[["bannerAdUnitId", "横幅广告位"], ["feedAdUnitId", "信息流广告位"], ["interstitialAdUnitId", "插屏广告位"], ["rewardedAdUnitId", "激励视频广告位"]].map(([key, label]) => `<label>${label}<input name="${key}" maxlength="71" placeholder="adunit-…（未开通可留空）" value="${escape(c[key] || "")}"></label>`).join("")}
     <p class="note">开始签到时由服务器在范围内随机确定轮数；刷新、退出和重试均不重抽。仅完整完成一组才计入一轮；全部完成后领取一次固定积分，进入用户积分余额与流水，无邀请分润。新配置仅影响新签到，关闭活动暂停继续观看；已完成全部轮数仍可领取。历史金币记录保留。</p>
     <button class="action" type="submit">保存签到设置</button></fieldset></form></section>`;

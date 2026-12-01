@@ -103,6 +103,62 @@ test('entry, refresh and reentry never request or show an initial interstitial, 
   h.page.onUnload(); await opening;
 });
 
+test('one interstitial followed by one video needs no extra wait inside the round and retains next-round frequency protection', async t => {
+  const h = fixture(t);
+  h.state.config.coinSignin.sequence = ['interstitial', 'rewarded'];
+  h.state.config.coinSignin.intervalSeconds = 10;
+  const initialPoints = h.user.points;
+  await h.page.load(); assert.equal(h.ads.length, 0);
+  let opening = h.page.openSignin(); await settle();
+  assert.equal(h.ads.at(-1).type, 'interstitial');
+  await h.close(2);
+  assert.equal(h.ads.at(-1).type, 'rewarded');
+  assert.equal(h.page.data.adRetryCountdown, 0, 'interstitial-to-video transition adds no 60-second wait');
+  assert.equal(h.page.data.session.completedRounds, 0);
+  await h.close(20); await opening;
+  assert.equal(h.page.data.session.completedRounds, 1); assert.equal(h.page.data.countdown, 10);
+  await h.advance(10); assert.equal(h.ads.length, 2, 'round two still requires a tap');
+  await h.page.openSignin();
+  assert.equal(h.page.data.adRetryCountdown, 50, 'next interstitial respects the preceding video close time');
+  await h.advance(50); assert.equal(h.ads.at(-1).type, 'interstitial');
+  await h.close(2); assert.equal(h.ads.at(-1).type, 'rewarded', 'same user-started round continues after automatic retry');
+  await h.close(20);
+  assert.equal(h.page.data.session.completedRounds, 2);
+  assert.deepEqual(h.ads.map(ad => ad.type), ['interstitial', 'rewarded', 'interstitial', 'rewarded']);
+  await h.page.claim(); await h.page.claim();
+  assert.equal(h.user.points, initialPoints + 10);
+  assert.equal(h.state.pointLedger.filter(row => row.changeType === 'signin_reward').length, 1);
+});
+
+for (const order of ['show-before-close', 'show-after-close']) {
+  test(`interstitial-to-video chaining survives SDK hide/show (${order}) without replaying the interstitial`, async t => {
+    const h = fixture(t); h.state.config.coinSignin.sequence = ['interstitial', 'rewarded'];
+    await h.page.load();
+    const opening = h.page.openSignin(); await settle();
+    h.page.onHide();
+    if (order === 'show-before-close') h.page.onShow();
+    await h.close(2);
+    if (order === 'show-after-close') { await opening; h.page.onShow(); await settle(); }
+    assert.deepEqual(h.ads.map(ad => ad.type), ['interstitial', 'rewarded']);
+    assert.equal(h.page.data.adRetryCountdown, 0);
+    await h.close(20); await opening;
+    assert.equal(h.page.data.session.completedRounds, 1);
+  });
+}
+
+test('switching the configured order preserves an already-started session and applies only to new sessions', async t => {
+  const h = fixture(t); await h.page.load();
+  const result = await h.request('/api/coin-signin/start');
+  const before = JSON.stringify(h.state.coinSignin.sessions[0]);
+  h.state.config.coinSignin.sequence = ['interstitial', 'rewarded'];
+  const old = await h.request('/api/coin-signin/start');
+  assert.equal(old.session.id, result.session.id); assert.deepEqual(old.config.sequence, ['rewarded', 'interstitial']);
+  assert.equal(JSON.stringify(h.state.coinSignin.sessions[0]), before);
+  h.clock.now += 86400000;
+  const fresh = await h.request('/api/coin-signin/start');
+  assert.deepEqual(fresh.config.sequence, ['interstitial', 'rewarded']); assert.notEqual(fresh.session.id, result.session.id);
+});
+
 test('native round and status resume the same verified video across refresh and a second client', async t => {
   const h = fixture(t); await h.page.load();
   const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
