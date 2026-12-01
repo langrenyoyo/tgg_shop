@@ -30,8 +30,7 @@ function showSigninAd(step, reporter) {
     const closed = result => {
       if (settled) return;
       report('close', step.type === 'rewarded' ? { isEnded: result?.isEnded === true } : {});
-      // Wait before chaining an interstitial, rather than immediately hitting SDK frequency limits.
-      interstitialRetryAt = Math.max(interstitialRetryAt, Date.now() + 60000);
+      // Closing an ad adds no cooldown. Back off only after an actual SDK failure.
       finish(step.type === "rewarded" && result?.isEnded !== true ? new Error("激励视频未完整观看，本轮未完成") : null,
         { closed: true, isEnded: step.type === 'rewarded' ? result?.isEnded === true : undefined });
     };

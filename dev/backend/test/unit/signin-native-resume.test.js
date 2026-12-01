@@ -16,8 +16,11 @@ function fixture(t, options = {}) {
     intervalSeconds: 60, sequence: ['rewarded', 'interstitial'], rewardedAdUnitId: 'adunit-video111', interstitialAdUnitId: 'adunit-popup111' };
   const clock = { now: Date.parse('2026-11-29T03:00:00Z') };
   class FakeDate extends Date { static now() { return clock.now; } }
-  const storage = { tgg_user: { id: user.id }, tgg_token: 'test-only' }, calls = [], ads = [], timers = new Map();
-  let nextTimer = 0, page, lostStep = options.lostStep, lostRound = options.lostRound;
+  const storage = { tgg_user: { id: user.id }, tgg_token: 'test-only' }, calls = [], ads = [], showAttempts = [], timers = new Map();
+  // Most resume scenarios exercise an SDK that actually rejects early interstitials.
+  // A zero interval models an SDK that allows immediate display.
+  const sdkInterstitialIntervalMs = options.sdkInterstitialIntervalMs ?? 60000;
+  let lastCloseAt = 0, nextTimer = 0, page, lostStep = options.lostStep, lostRound = options.lostRound;
   const wx = {
     getStorageSync: key => storage[key], setStorageSync: (key, value) => { storage[key] = structuredClone(value); },
     removeStorageSync: key => { delete storage[key]; }, enableAlertBeforeUnload() {}, disableAlertBeforeUnload() {}
@@ -26,7 +29,11 @@ function fixture(t, options = {}) {
     const handlers = {};
     const ad = { type, handlers, onClose: fn => { handlers.close = fn; }, offClose: () => { delete handlers.close; },
       onError: fn => { handlers.error = fn; }, offError: () => { delete handlers.error; }, destroyed: false,
-      destroy: () => { ad.destroyed = true; }, load: async () => {}, show: async () => { ads.push(ad); } };
+      destroy: () => { ad.destroyed = true; }, load: async () => {}, show: async () => {
+        showAttempts.push({ type, at: clock.now });
+        if (type === 'interstitial' && lastCloseAt && clock.now - lastCloseAt < sdkInterstitialIntervalMs) throw { errCode: 2002 };
+        ads.push(ad);
+      } };
     return ad;
   };
   wx.createRewardedVideoAd = () => makeAd('rewarded'); wx.createInterstitialAd = () => makeAd('interstitial');
@@ -58,13 +65,14 @@ function fixture(t, options = {}) {
   const close = async (seconds = 10, ended = true) => {
     const ad = ads.at(-1); clock.now += seconds * 1000;
     assert.ok(ad?.handlers.close, 'an actual shown ad must provide its close callback');
+    lastCloseAt = clock.now;
     ad.handlers.close(ad.type === 'rewarded' ? { isEnded: ended } : undefined); await settle();
   };
   const advance = async seconds => { clock.now += seconds * 1000; page.tick(); await settle(); };
-  return { state, user, clock, storage, calls, ads, request, createPage, close, advance, get page() { return page; } };
+  return { state, user, clock, storage, calls, ads, showAttempts, request, createPage, close, advance, get page() { return page; } };
 }
 
-test('one video plus interstitial completes each round; cooldown automatically resumes only the interstitial', async t => {
+test('an actual SDK 2002 waits before retrying the interstitial without replaying the verified video', async t => {
   const h = fixture(t), initialPoints = h.user.points;
   await h.page.load(); assert.equal(h.ads.length, 0, 'never auto-play a rewarded video');
   for (let round = 1; round <= 2; round++) {
@@ -72,6 +80,8 @@ test('one video plus interstitial completes each round; cooldown automatically r
     assert.equal(h.ads.at(-1).type, 'rewarded'); await h.close(20); await opening;
     assert.equal(h.page.data.session.completedRounds, round - 1);
     assert.equal(h.page.data.adRetryCountdown, 60);
+    assert.match(h.page.data.error, /2002/);
+    assert.equal(h.showAttempts.at(-1).type, 'interstitial', 'try the SDK before starting a retry countdown');
     assert.match(h.page.data.stepProgress, /本轮已完成 1\/2 步，下一步：插屏广告/);
     assert.equal(h.page.data.autoResumeInterstitial, true);
     const count = h.ads.length;
@@ -90,6 +100,36 @@ test('one video plus interstitial completes each round; cooldown automatically r
   assert.equal(h.state.pointLedger.filter(row => row.changeType === 'signin_reward').length, 1);
 });
 
+for (const sequence of [['interstitial', 'rewarded'], ['rewarded', 'interstitial']]) {
+  test(`an SDK allowing ${sequence.join(' -> ')} plays consecutive steps without a preset 60 second wait`, async t => {
+    const h = fixture(t, { sdkInterstitialIntervalMs: 0 }), initialPoints = h.user.points;
+    h.state.config.coinSignin.sequence = sequence;
+    h.state.config.coinSignin.intervalSeconds = 10;
+    await h.page.load(); assert.equal(h.showAttempts.length, 0);
+    for (let round = 0; round < 2; round++) {
+      const opening = h.page.openSignin(); await settle();
+      assert.equal(h.ads.at(-1).type, sequence[0]);
+      await h.close(2);
+      assert.equal(h.ads.at(-1).type, sequence[1], 'the next step starts immediately after close and server verification');
+      assert.equal(h.page.data.adRetryCountdown, 0);
+      assert.equal(h.showAttempts.at(-1).at, h.clock.now);
+      await h.close(2); await opening;
+      assert.equal(h.page.data.session.completedRounds, round + 1);
+      assert.equal(h.page.data.adRetryCountdown, 0);
+      if (!round) {
+        assert.equal(h.page.data.countdown, 10, 'the configured server round interval is independent');
+        await h.page.openSignin(); assert.equal(h.ads.length, 2);
+        await h.advance(10); assert.equal(h.ads.length, 2, 'the next round still requires a user tap');
+      }
+    }
+    assert.deepEqual(h.ads.map(ad => ad.type), [...sequence, ...sequence]);
+    assert.equal(h.showAttempts.length, 4, 'no extra failed or repeated SDK calls');
+    await h.page.claim(); await h.page.claim();
+    assert.equal(h.user.points, initialPoints + 10);
+    assert.equal(h.state.pointLedger.filter(row => row.changeType === 'signin_reward').length, 1);
+  });
+}
+
 test('entry, refresh and reentry never request or show an initial interstitial, including legacy sequences', async t => {
   const h = fixture(t);
   h.state.config.coinSignin.sequence = ['interstitial', 'rewarded', 'interstitial'];
@@ -103,7 +143,7 @@ test('entry, refresh and reentry never request or show an initial interstitial, 
   h.page.onUnload(); await opening;
 });
 
-test('one interstitial followed by one video needs no extra wait inside the round and retains next-round frequency protection', async t => {
+test('one interstitial followed by one video waits before the next interstitial only after an SDK frequency error', async t => {
   const h = fixture(t);
   h.state.config.coinSignin.sequence = ['interstitial', 'rewarded'];
   h.state.config.coinSignin.intervalSeconds = 10;
@@ -119,8 +159,9 @@ test('one interstitial followed by one video needs no extra wait inside the roun
   assert.equal(h.page.data.session.completedRounds, 1); assert.equal(h.page.data.countdown, 10);
   await h.advance(10); assert.equal(h.ads.length, 2, 'round two still requires a tap');
   await h.page.openSignin();
-  assert.equal(h.page.data.adRetryCountdown, 50, 'next interstitial respects the preceding video close time');
-  await h.advance(50); assert.equal(h.ads.at(-1).type, 'interstitial');
+  assert.equal(h.page.data.adRetryCountdown, 60, 'SDK 2002 starts a retry wait instead of a preset close-time wait');
+  assert.equal(h.showAttempts.at(-1).type, 'interstitial'); assert.match(h.page.data.error, /2002/);
+  await h.advance(60); assert.equal(h.ads.at(-1).type, 'interstitial');
   await h.close(2); assert.equal(h.ads.at(-1).type, 'rewarded', 'same user-started round continues after automatic retry');
   await h.close(20);
   assert.equal(h.page.data.session.completedRounds, 2);
