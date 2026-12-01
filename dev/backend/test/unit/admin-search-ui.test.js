@@ -13,6 +13,8 @@ function context(extra = {}) {
   vm.runInContext(`(function () { ${importer}\n Object.assign(globalThis, { createProductImport, productImportView }); })()`, ctx);
   const wechatOrders = fs.readFileSync(path.join(adminDir, "wechat-orders.js"), "utf8").replace(/export /g, "");
   vm.runInContext(`(function () { ${wechatOrders}\n Object.assign(globalThis, { wechatOrdersPanel, wechatOrderCell, wechatOrderClick }); })()`, ctx);
+  const diagnostics = fs.readFileSync(path.join(adminDir, 'signin-diagnostics.js'), 'utf8').replace(/export /g, '');
+  vm.runInContext(`(function () { ${diagnostics}\n Object.assign(globalThis, { signinDiagnosticsClick }); })()`, ctx);
   return ctx;
 }
 const identity = () => ({ adminId: "admin_1", permissions: ["*"] });

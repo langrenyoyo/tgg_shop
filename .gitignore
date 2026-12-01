@@ -4,6 +4,7 @@ dev/backend/data/*.json.tmp
 dev/backend/data/*.sqlite
 dev/backend/data/*.sqlite-*
 dev/backend/data/uploads/
+dev/backend/data/signin-ad-logs/
 dev/backend/.pgdata/
 dev/backend/.pgdata*/
 

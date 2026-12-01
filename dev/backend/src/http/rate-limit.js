@@ -1,6 +1,7 @@
 const buckets = new Map();
 
 const RULES = [
+  { match: /^\/api\/coin-signin\/ad-events$/, methods: ['POST'], limit: 120, windowMs: 60_000 },
   { match: /^\/api\/orders\/[^/]+\/wechat-receipt$/, methods: ["GET", "POST"], limit: 30, windowMs: 60_000 },
   { match: /^\/api\/admin\/integrations\/wechat-orders\/(?:check|orders\/[^/]+\/retry)$/, methods: ["POST"], limit: 10, windowMs: 60_000 },
   { match: /^\/api\/admin\/product-import\/(?:preview|commit)$/, methods: ["POST"], limit: 10, windowMs: 60_000 },

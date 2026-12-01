@@ -137,6 +137,30 @@ test('attempt expiry and Beijing midnight cannot award against old sessions', as
   assert.equal((await f.call('claim', { sessionId })).status, 409);
   assert.notEqual(await start(f), sessionId);
 });
+test('different users queue behind verification; same-user duplicates reject and a rollback cannot erase the queued session', async () => {
+  for (const saveFails of [false, true]) {
+    const f = fixture({ sequence: ['rewarded'] }), sessionId = await start(f), r = await round(f, sessionId);
+    let resolve;
+    const pending = f.call('step', { sessionId, attemptId: r.attempt.id, stepId: r.attempt.steps[0].id }, {
+      verifier: { configured: () => true, verify: () => new Promise(done => { resolve = done; }) },
+      persist: async () => { if (saveFails) throw Error('save failed'); }
+    });
+    const checked = pending.then(result => ({ result }), error => ({ error }));
+    const secondUser = f.state.users[1], queued = service.execute(f.state, secondUser, 'start', {}, f.deps);
+    const duplicate = await service.execute(f.state, secondUser, 'start', {}, f.deps);
+    assert.equal(duplicate.code, 'SIGNIN_BUSY');
+    assert.equal((await f.call('start')).code, 'SIGNIN_BUSY');
+    resolve({ receiptId: 'queued-receipt' });
+    const first = await checked, second = await queued;
+    assert.equal(second.ok, true);
+    assert.equal(f.state.coinSignin.sessions.length, 2);
+    assert.equal(f.state.coinSignin.sessions.find(s => s.userId === secondUser.id).id, second.session.id);
+    assert.equal(f.state.coinSignin.sessions.find(s => s.userId === f.user.id).completedRounds, saveFails ? 0 : 1);
+    if (saveFails) assert.match(first.error.message, /save failed/);
+    else assert.equal(first.result.ok, true);
+    assert.equal((await f.call('start')).ok, true, 'failed transactions release the queue');
+  }
+});
 test('verification gateway requires HTTPS and exact identity binding, never client assertions', async t => {
   assert.equal(verifier.configured({}), false);
   assert.equal(verifier.configured({ SIGNIN_AD_VERIFIER_URL: 'http://example.test', SIGNIN_AD_VERIFIER_TOKEN: 'secret' }), false);

@@ -7,6 +7,7 @@ import { wechatOrderClick, wechatOrderSubmit } from "./wechat-orders.js";
 import { createAdminSearch } from "./global-search.js";
 import { createCatalogControls } from "./catalog-controls.js";
 import { createProductImport } from "./product-import.js";
+import { signinDiagnosticsClick } from './signin-diagnostics.js';
 
 const state = {
   loading: true,
@@ -410,6 +411,7 @@ document.querySelector("#refresh").addEventListener("click", () => {
 });
 
 document.body.addEventListener("click", (event) => {
+  if (signinDiagnosticsClick(event, { api })) return;
   if (productImport.click(event)) return;
   if (event.target.closest("[data-product-delete], [data-product-position], [data-category-delete]")) { catalogControls.click(event); return; }
   const financeTab = event.target.closest("[data-finance-tab]");

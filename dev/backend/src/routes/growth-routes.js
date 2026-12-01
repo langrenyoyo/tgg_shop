@@ -1,5 +1,6 @@
 const growthService = require("../services/growth-service");
 const coinSignin = require("../services/coin-signin-service");
+const adDiagnostics = require('../services/signin-ad-diagnostics');
 const { ensureInviteIdentity } = require("../services/invite-identity-service");
 
 async function handleGrowthRoutes(ctx) {
@@ -29,11 +30,22 @@ async function handleGrowthRoutes(ctx) {
   }
 
   if (req.method === "GET" && url.pathname === "/api/coin-signin/status") return send(ctx.res, 200, coinSignin.status(state, user));
+  if (req.method === 'POST' && url.pathname === '/api/coin-signin/ad-events') {
+    const result = await adDiagnostics.accept(user.id, await ctx.readBody(req));
+    return send(ctx.res, result.ok ? 200 : result.status, result);
+  }
   const coinAction = url.pathname.match(/^\/api\/coin-signin\/(start|round|begin|step|claim)$/);
   if (req.method === "POST" && coinAction) {
     const input = await ctx.readBody(req);
-    const result = await coinSignin.execute(state, user, coinAction[1], input || {});
-    return send(ctx.res, result.ok ? 200 : result.status || 400, result.ok ? result : { error: result.error });
+    const started = Date.now();
+    let result;
+    try { result = await coinSignin.execute(state, user, coinAction[1], input || {}); }
+    catch (error) {
+      void adDiagnostics.server(state, user, coinAction[1], input, { status: 500, code: 'INTERNAL_ERROR' }, Date.now() - started);
+      throw error;
+    }
+    void adDiagnostics.server(state, user, coinAction[1], input, result, Date.now() - started);
+    return send(ctx.res, result.ok ? 200 : result.status || 400, result.ok ? result : { error: result.error, code: result.code });
   }
   if (req.method === "GET" && url.pathname === "/api/daily-signin/status") return send(ctx.res, 200, growthService.getDailySigninStatus(state, user));
   if (req.method === "POST" && url.pathname === "/api/daily-signin/claim") {

@@ -14,36 +14,50 @@ function adFailure(result = {}) {
   return Object.assign(new Error(`${messages[code] || '广告暂不可用'}${Number.isFinite(code) ? `（${code}）` : ''}，已完成步骤已保留${wait ? `，请等待 ${wait} 秒后重试` : '，请稍后重试'}`),
     { adCode: Number.isFinite(code) ? code : null, retryAfterSeconds: wait });
 }
-function showSigninAd(step) {
-  let ad, timer, settled = false, cancel;
+function showSigninAd(step, reporter) {
+  let ad, timer, settled = false, cancel, phase = 'create';
+  const started = Date.now();
+  const report = (event, extra = {}) => {
+    try { reporter?.({ event, phase, elapsedMs: Math.max(0, Date.now() - started), ...extra }); } catch { /* Diagnostics never block an ad. */ }
+  };
   const promise = new Promise((resolve, reject) => {
     const finish = (error, result) => {
       if (settled) return;
       settled = true; clearTimeout(timer);
-      ad?.offClose?.(closed); ad?.offError?.(failed); ad?.destroy?.();
+      try { ad?.offClose?.(closed); ad?.offError?.(failed); ad?.destroy?.(); } catch { /* Cleanup is best effort. */ }
       error ? reject(error) : resolve(result);
     };
     const closed = result => {
+      if (settled) return;
+      report('close', step.type === 'rewarded' ? { isEnded: result?.isEnded === true } : {});
       // Wait before chaining an interstitial, rather than immediately hitting SDK frequency limits.
       interstitialRetryAt = Math.max(interstitialRetryAt, Date.now() + 60000);
       finish(step.type === "rewarded" && result?.isEnded !== true ? new Error("激励视频未完整观看，本轮未完成") : null,
         { closed: true, isEnded: step.type === 'rewarded' ? result?.isEnded === true : undefined });
     };
     const failed = result => {
+      if (settled) return;
       const error = adFailure(result);
+      report('error', { errCode: error.adCode });
       if (step.type === 'interstitial' && error.retryAfterSeconds) interstitialRetryAt = Math.max(interstitialRetryAt, Date.now() + error.retryAfterSeconds * 1000);
       finish(error);
     };
-    cancel = () => finish(new Error("本轮已中断，已完成轮数已保留"));
+    cancel = () => { if (!settled) report('cancel'); finish(new Error("本轮已中断，已完成轮数已保留")); };
     try {
-      if (!step.adUnitId) return finish(new Error("广告位尚未配置"));
+      if (!step.adUnitId) { report('unsupported'); return finish(new Error("广告位尚未配置")); }
       if (step.type === "rewarded" && wx.createRewardedVideoAd) ad = wx.createRewardedVideoAd({ adUnitId: step.adUnitId, multiton: true });
       else if (step.type === "interstitial" && wx.createInterstitialAd) ad = wx.createInterstitialAd({ adUnitId: step.adUnitId });
-      else return finish(new Error("当前微信版本不支持该广告，请更新微信"));
+      else { report('unsupported'); return finish(new Error("当前微信版本不支持该广告，请更新微信")); }
+      report('created');
       ad.onClose(closed); ad.onError(failed);
-      timer = setTimeout(failed, 10 * 60000);
-      Promise.resolve(ad.load()).then(() => { if (!settled) return ad.show(); }).catch(failed);
-    } catch { failed(); }
+      timer = setTimeout(() => { if (!settled) report('timeout'); finish(adFailure()); }, 10 * 60000);
+      phase = 'load'; report('load_start');
+      Promise.resolve(ad.load()).then(() => {
+        if (settled) return;
+        report('load_success'); phase = 'show'; report('show_start');
+        return Promise.resolve(ad.show()).then(() => { if (!settled) { report('show_success'); phase = 'active'; } });
+      }).catch(failed);
+    } catch (error) { failed(error); }
   });
   return { promise, cancel() { cancel(); } };
 }

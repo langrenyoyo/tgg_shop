@@ -106,7 +106,7 @@ function refreshSession(version, token) {
   return refreshPromise;
 }
 
-function request(path, { method = "GET", data = null, retry = true, authRequired = false } = {}) {
+function request(path, { method = "GET", data = null, retry = true, authRequired = false, timeout } = {}) {
   // Every caller of the profile endpoint needs a session, including account,
   // checkout, membership and balance pages that omit authRequired.
   authRequired = authRequired || path.split("?")[0] === "/api/me";
@@ -117,7 +117,7 @@ function request(path, { method = "GET", data = null, retry = true, authRequired
   if (!authPath && authRequired && retry && (refreshPromise || !token || tokenExpiresSoon(token))) {
     return refreshSession(version, token).then(() => {
       if (version !== sessionVersion) throw sessionChanged();
-      return request(path, { method, data, retry: false, authRequired });
+      return request(path, { method, data, retry: false, authRequired, timeout });
     });
   }
   return new Promise((resolve, reject) => {
@@ -125,6 +125,7 @@ function request(path, { method = "GET", data = null, retry = true, authRequired
       url: `${getBaseUrl()}${path}`,
       method,
       data,
+      ...(timeout === undefined ? {} : { timeout }),
       header: {
         "content-type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {})
@@ -141,7 +142,7 @@ function request(path, { method = "GET", data = null, retry = true, authRequired
             reject(error);
             return;
           }
-          request(path, { method, data, retry: false, authRequired }).then(resolve, reject);
+          request(path, { method, data, retry: false, authRequired, timeout }).then(resolve, reject);
         } else if (res.statusCode === 401 && !path.startsWith("/api/auth/")) {
           // A rejected retry must not leave an unusable token in storage, or the
           // login page would treat it as an authenticated profile-edit session.

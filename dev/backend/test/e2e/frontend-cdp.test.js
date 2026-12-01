@@ -216,6 +216,12 @@ test("user and admin frontends support core click flows", async (t) => {
     await adminPage.click('button[data-view="coinSignin"]');
     await adminPage.waitForText("保存签到设置");
     assert.equal(await adminPage.evaluate(`document.querySelector('[data-config-form="coinSignin"] [name="rewardCoins"]').value`), '12');
+    await adminPage.waitForText('签到广告诊断');
+    await adminPage.evaluate(`document.querySelector('[data-config-form="coinSignin"] [name="rewardCoins"]').value = '13'`);
+    await adminPage.click('[data-signin-diagnostics-query]');
+    await adminPage.waitForExpression(`document.querySelector('[data-signin-diagnostic-results]').textContent.includes('本次显示')`);
+    assert.equal(await adminPage.evaluate(`document.querySelector('[data-config-form="coinSignin"] [name="rewardCoins"]').value`), '13', 'diagnostic refresh preserves unsaved settings');
+    await adminPage.evaluate(`document.querySelector('[data-config-form="coinSignin"] [name="rewardCoins"]').value = '12'`);
     const signinScreenshot = await adminPage.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
     fs.writeFileSync(path.join(os.tmpdir(), "tgg-coin-signin-settings.png"), Buffer.from(signinScreenshot.data, "base64"));
     await adminPage.click('button[data-view="dashboard"]');

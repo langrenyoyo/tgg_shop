@@ -1,6 +1,7 @@
 const { request: apiRequest } = require("../../utils/api");
 const request = (path, options = {}) => apiRequest(path, { ...options, authRequired: true });
 const { showSigninAd, getSigninAdRetryAt } = require("../../utils/signin-ad");
+const { createSigninAdReporter } = require('../../utils/signin-ad-diagnostics');
 const makeKey = () => "signin:" + Date.now() + ":" + Math.random().toString(36).slice(2);
 Page({
   data: { loading: true, busy: false, error: "", needLogin: false, unavailableReason: "", session: null, config: {}, balanceCoins: 0, sheet: "", countdown: 0, adRetryCountdown: 0, dots: [], pendingStep: false, adLabel: "", nativeAdFlow: false, stepProgress: "", autoResumeInterstitial: false },
@@ -167,14 +168,15 @@ Page({
           return { result, sheet: 'progress' };
         }
       }
-      let completionToken;
+      let completionToken, reporter;
       if (this.data.nativeAdFlow) {
         const started = await request('/api/coin-signin/begin', { method: 'POST', data: { sessionId: result.session.id, attemptId: result.attempt.id, stepId: step.id } });
         if (!alive()) return;
         completionToken = started.completionToken;
+        if (typeof createSigninAdReporter === 'function') reporter = createSigninAdReporter(started.diagnosticToken, this.owner);
       }
       this.setData({ adLabel: `本轮第 ${result.attempt.nextStep + 1}/${result.attempt.steps.length} 步 · ${step.type === "rewarded" ? "激励视频" : "插屏广告"}` });
-      const adTask = this.adTask = showSigninAd(step);
+      const adTask = this.adTask = showSigninAd(step, reporter);
       let nativeCompletion;
       try { nativeCompletion = await adTask.promise; }
       finally { if (this.adTask === adTask) this.adTask = null; }

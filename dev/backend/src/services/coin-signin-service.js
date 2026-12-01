@@ -3,7 +3,22 @@ const { saveState } = require("../data/store");
 const { exclusive } = require("./operation-lock");
 const rules = require("./coin-signin-config");
 const verifier = require("./signin-ad-verifier");
-const fail = (status, error) => ({ ok: false, status, error });
+const diagnostics = require("./signin-ad-diagnostics");
+const fail = (status, error, code = 'SIGNIN_REJECTED') => ({ ok: false, status, error, code });
+const queues = new WeakMap(), activeUsers = new WeakMap();
+// Keep the whole-state rollback serialized, but do not reject unrelated users.
+async function queued(state, userId, operation) {
+  let users = activeUsers.get(state);
+  if (!users) activeUsers.set(state, users = new Set());
+  if (users.has(userId)) return fail(409, '签到请求正在处理中，请稍后重试', 'SIGNIN_BUSY');
+  users.add(userId);
+  const previous = queues.get(state);
+  const pending = (async () => { if (previous) await previous; return operation(); })();
+  const tail = pending.catch(() => {});
+  queues.set(state, tail);
+  try { return await pending; }
+  finally { users.delete(userId); if (queues.get(state) === tail) queues.delete(state); }
+}
 const day = now => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(now));
 const id = () => crypto.randomUUID();
 const data = state => state.coinSignin || { sessions: [], ledger: [] };
@@ -47,10 +62,11 @@ async function transaction(state, fn, persist, rewardMutation) {
 }
 // Dependencies are supplied only by trusted application code/tests, never request fields.
 async function execute(state, user, action, input = {}, deps = {}) {
-  const provider = deps.verifier || verifier, now = deps.now ?? Date.now(), persist = deps.persist || saveState;
+  const provider = deps.verifier || verifier, persist = deps.persist || saveState;
   if (!user || !state.users.some(u => u.id === user.id)) return fail(401, "请先登录");
   const rewardMutation = { user, entry: null };
-  return transaction(state, async () => {
+  return queued(state, user.id, () => transaction(state, async () => {
+    const now = deps.now ?? Date.now();
     const store = data(state), date = day(now);
     let s = store.sessions.find(item => item.userId === user.id && item.date === date);
     if (action === "start") {
@@ -61,7 +77,7 @@ async function execute(state, user, action, input = {}, deps = {}) {
       store.sessions.push(s);
       return status(state, user, now, provider);
     }
-    if (!s || input.sessionId !== s.id) return fail(409, "签到日期或会话已变化，请刷新后继续");
+    if (!s || input.sessionId !== s.id) return fail(409, "签到日期或会话已变化，请刷新后继续", 'SESSION_CHANGED');
     if (action === "claim") {
       const key = `coin-signin:${user.id}:${date}`, existing = store.ledger.find(entry => entry.idempotencyKey === key);
       if (existing) {
@@ -103,7 +119,7 @@ async function execute(state, user, action, input = {}, deps = {}) {
         if (s.attempt.expiresAt <= now) return fail(409, "本轮已过期，请重新获取");
         return { ...status(state, user, now, provider), attempt: attemptView(s.attempt, s.config) };
       }
-      if (now < s.nextAt) return fail(409, "请等待轮间倒计时结束");
+      if (now < s.nextAt) return fail(409, "请等待轮间倒计时结束", 'ROUND_COOLDOWN');
       // A new attempt discards ONLY the unfinished group, never completed rounds.
       s.attempt = { id: id(), key: input.idempotencyKey, expiresAt: now + 30 * 60000, nextStep: 0, completed: false,
         steps: s.config.sequence.map(type => ({ id: id(), type, receiptId: null })), createdAt: now };
@@ -111,9 +127,9 @@ async function execute(state, user, action, input = {}, deps = {}) {
     }
     if (action === "begin" || action === "step") {
       const attempt = s.attempt;
-      if (!attempt || attempt.id !== input.attemptId || attempt.expiresAt <= now) return fail(409, "本轮已失效，请重新获取");
+      if (!attempt || attempt.id !== input.attemptId || attempt.expiresAt <= now) return fail(409, "本轮已失效，请重新获取", 'ATTEMPT_EXPIRED');
       const index = attempt.steps.findIndex(step => step.id === input.stepId);
-      if (index < 0 || index > attempt.nextStep) return fail(409, "请按顺序完成本轮广告");
+      if (index < 0 || index > attempt.nextStep) return fail(409, "请按顺序完成本轮广告", 'STEP_ORDER_INVALID');
       if (index < attempt.nextStep) return { ...status(state, user, now, provider), attempt: attemptView(attempt, s.config) };
       const step = attempt.steps[index], adUnitId = step.type === "rewarded" ? s.config.rewardedAdUnitId : s.config.interstitialAdUnitId;
       const native = provider === verifier && verifier.nativeMode();
@@ -121,7 +137,9 @@ async function execute(state, user, action, input = {}, deps = {}) {
         if (!native) return fail(409, '当前签到使用服务端广告验证');
         step.completionToken ||= crypto.randomBytes(24).toString('hex');
         step.beganAt ||= now;
-        return { ...status(state, user, now, provider), completionToken: step.completionToken };
+        return { ...status(state, user, now, provider), completionToken: step.completionToken,
+          diagnosticToken: diagnostics.issueToken({ userId: user.id, sessionId: s.id, attemptId: attempt.id,
+            stepId: step.id, adType: step.type, adUnitId, round: s.completedRounds + 1 }, now) };
       }
       let receipt;
       try {
@@ -129,15 +147,15 @@ async function execute(state, user, action, input = {}, deps = {}) {
           // SDK callbacks are client reports, not signed provider receipts.
           // Bind reports to an issued step, authenticated owner and server time.
           const report = input.nativeCompletion;
-          if (!step.completionToken || input.completionToken !== step.completionToken || !Number.isFinite(step.beganAt)
-            || now - step.beganAt < (step.type === 'rewarded' ? 1000 : 500) || report?.closed !== true
-            || step.type === 'rewarded' && report.isEnded !== true) return fail(409, '请完整观看当前广告后再继续');
+          if (!step.completionToken || input.completionToken !== step.completionToken || !Number.isFinite(step.beganAt)) return fail(409, '请完整观看当前广告后再继续', 'STEP_TOKEN_INVALID');
+          if (now - step.beganAt < (step.type === 'rewarded' ? 1000 : 500)) return fail(409, '请完整观看当前广告后再继续', 'STEP_TOO_EARLY');
+          if (report?.closed !== true || step.type === 'rewarded' && report.isEnded !== true) return fail(409, '请完整观看当前广告后再继续', 'STEP_NOT_COMPLETED');
           receipt = { receiptId: `wx-client:${attempt.id}:${step.id}` };
         } else receipt = await provider.verify({ userId: user.id, wechatOpenid: user.wechatOpenid || user.openid || "", sessionId: s.id, attemptId: attempt.id, stepId: step.id, stepIndex: index, adUnitId, adType: step.type, startedAt: attempt.createdAt });
       }
-      catch { return fail(503, "广告完成结果暂无法确认，请重试核对"); }
-      if (!receipt || typeof receipt.receiptId !== "string" || !receipt.receiptId.trim()) return fail(409, "尚未确认广告完整完成，请稍后核对或重新获取本轮");
-      if (store.sessions.some(session => (session.receipts || []).includes(receipt.receiptId))) return fail(409, "广告完成凭据已使用");
+      catch { return fail(503, "广告完成结果暂无法确认，请重试核对", 'VERIFIER_UNAVAILABLE'); }
+      if (!receipt || typeof receipt.receiptId !== "string" || !receipt.receiptId.trim()) return fail(409, "尚未确认广告完整完成，请稍后核对或重新获取本轮", 'RECEIPT_MISSING');
+      if (store.sessions.some(session => (session.receipts || []).includes(receipt.receiptId))) return fail(409, "广告完成凭据已使用", 'RECEIPT_REUSED');
       // Expiry/day is rechecked after a potentially slow external verification.
       const checkedAt = deps.now ?? Date.now();
       if (day(checkedAt) !== date || attempt.expiresAt <= checkedAt) return fail(409, "本轮已过期，请刷新签到状态");
@@ -148,6 +166,6 @@ async function execute(state, user, action, input = {}, deps = {}) {
       return { ...status(state, user, checkedAt, provider), attempt: attemptView(attempt, s.config) };
     }
     return fail(400, "签到操作无效");
-  }, persist, rewardMutation);
+  }, persist, rewardMutation));
 }
 module.exports = { status, execute, day };

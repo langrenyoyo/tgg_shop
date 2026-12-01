@@ -21,6 +21,68 @@ tags:
   - name: POSPAL
   - name: Testing
 paths:
+  /api/coin-signin/ad-events:
+    post:
+      tags: [Growth]
+      summary: Report bounded SDK lifecycle diagnostics without advancing sign-in or awarding points
+      description: Requires a user-bound diagnosticToken issued by coin-signin/begin (24 hour expiry). Never accepts a completion token as a diagnostic token. Accepts 1 to 32 allowlisted events; ignores raw SDK messages and credentials. Limited to 120 requests per client address per minute.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [diagnosticToken, events]
+              properties:
+                diagnosticToken: { type: string, maxLength: 2048 }
+                metadata:
+                  type: object
+                  properties:
+                    envVersion: { type: string, enum: [develop, trial, release] }
+                    appVersion: { type: string, maxLength: 40 }
+                    sdkVersion: { type: string, maxLength: 40 }
+                    wechatVersion: { type: string, maxLength: 40 }
+                    platform: { type: string, enum: [android, ios, devtools, windows, mac] }
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 32
+                  items:
+                    type: object
+                    required: [event, phase, elapsedMs]
+                    properties:
+                      event: { type: string, enum: [created, load_start, load_success, show_start, show_success, close, error, cancel, timeout, unsupported] }
+                      phase: { type: string, enum: [create, load, show, active] }
+                      elapsedMs: { type: integer, minimum: 0, maximum: 86400000 }
+                      errCode: { type: integer, nullable: true, minimum: -1000000, maximum: 1000000 }
+                      isEnded: { type: boolean }
+      responses:
+        "200": { description: Diagnostic events saved; no business state changed }
+        "400": { description: Invalid event batch }
+        "401": { description: Login required }
+        "403": { description: Diagnostic token invalid, expired or owned by another user }
+        "429": { description: Rate limit reached }
+        "503": { description: Diagnostic storage unavailable; sign-in business remains independent }
+  /api/admin/coin-signin/ad-events:
+    get:
+      tags: [Admin]
+      summary: Query rotating sign-in diagnostics with config read permission
+      security: [{ AdminBearerAuth: [] }]
+      parameters:
+        - { in: query, name: date, schema: { type: string, format: date }, description: Calendar date in Asia/Shanghai }
+        - { in: query, name: adType, schema: { type: string, enum: [rewarded, interstitial] } }
+        - { in: query, name: source, schema: { type: string, enum: [client, server] } }
+        - { in: query, name: envVersion, schema: { type: string, enum: [develop, trial, release] } }
+        - { in: query, name: appVersion, schema: { type: string } }
+        - { in: query, name: userRef, schema: { type: string }, description: Anonymous user reference from previous results }
+        - { in: query, name: sessionId, schema: { type: string } }
+        - { in: query, name: errors, schema: { type: string, enum: ["1"] } }
+        - { in: query, name: limit, schema: { type: integer, default: 100, minimum: 1, maximum: 200 } }
+      responses:
+        "200":
+          description: Latest bounded records with rows, matched, limit and bounded fields; UTC timestamps, no credentials or PII
+        "401": { description: Admin login required }
+        "403": { description: Missing config read permission }
   /api/shipping-notifications/config:
     get:
       tags: [Orders]
