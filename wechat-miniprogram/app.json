@@ -11,6 +11,7 @@
     "pages/shop/index",
     "pages/tasks/index",
     "pages/coin-signin/index",
+    "pages/signin-feed/index",
     "pages/task-detail/index",
     "pages/task-submit/index",
     "pages/invite/index",

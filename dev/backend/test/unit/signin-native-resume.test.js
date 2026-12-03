@@ -20,7 +20,7 @@ function fixture(t, options = {}) {
   // Most resume scenarios exercise an SDK that actually rejects early interstitials.
   // A zero interval models an SDK that allows immediate display.
   const sdkInterstitialIntervalMs = options.sdkInterstitialIntervalMs ?? 60000;
-  let lastCloseAt = 0, nextTimer = 0, page, observerCallback, lostStep = options.lostStep, lostRound = options.lostRound, lostFallback = options.lostFallback;
+  let lastCloseAt = 0, nextTimer = 0, page, feedPage, observerCallback, lostStep = options.lostStep, lostRound = options.lostRound, lostFallback = options.lostFallback, lostFeedStep = options.lostFeedStep;
   const wx = {
     getStorageSync: key => storage[key], setStorageSync: (key, value) => { storage[key] = structuredClone(value); },
     removeStorageSync: key => { delete storage[key]; }, enableAlertBeforeUnload() {}, disableAlertBeforeUnload() {},
@@ -48,12 +48,18 @@ function fixture(t, options = {}) {
   const request = async (url, opts = {}) => {
     calls.push({ action: url.split('/').at(-1), data: opts.data });
     const action = url.split('/').at(-1);
+    if (action === 'home') {
+      if (options.productsFail) throw Error('products offline');
+      return { recommendProducts: Array.from({ length: 6 }, (_, i) => ({ id: 'p' + i, name: '推荐商品' + i, image: '/product.jpg', cashPrice: i + 2 })) };
+    }
+    if (action === 'step' && opts.data?.nativeCompletion?.adType === 'feed' && lostFeedStep === 'before') { lostFeedStep = null; throw Error('feed response lost before commit'); }
     if (action === 'step' && lostStep === 'before') { lostStep = null; throw Error('network interrupted before commit'); }
     const result = action === 'status' ? service.status(state, user, clock.now)
       : await service.execute(state, user, action, opts.data, { now: clock.now, persist: async () => {} });
     if (action === 'step' && lostStep === 'after') { lostStep = null; throw Error('network interrupted after commit'); }
     if (action === 'round' && lostRound) { lostRound = false; throw Error('round response lost'); }
     if (action === 'fallback' && lostFallback) { lostFallback = false; throw Error('fallback response lost'); }
+    if (action === 'step' && opts.data?.nativeCompletion?.adType === 'feed' && lostFeedStep === 'after') { lostFeedStep = null; throw Error('feed response lost after commit'); }
     if (!result.ok) throw Object.assign(Error(result.error), { statusCode: result.status });
     return structuredClone(result);
   };
@@ -68,15 +74,32 @@ function fixture(t, options = {}) {
     page = fresh; return fresh;
   };
   createPage();
+  wx.navigateTo = ({ url, success, fail }) => {
+    if (!url.startsWith('/pages/signin-feed/')) { feedPage?.onHide(); success?.({}); return; }
+    if (options.navigationFails) { fail?.({}); return; }
+    page.onHide();
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'pages/signin-feed/index.js'), 'utf8'), {
+      Page: value => { feedPage = value; }, wx, Date: FakeDate, setInterval: () => 1, clearInterval() {},
+      setTimeout: fn => { timers.set(++nextTimer, fn); return nextTimer; }, clearTimeout: id => timers.delete(id),
+      require: name => name.endsWith('/api') ? { request, resolveAssetUrl: value => value ? 'https://test.local' + value : '' } : module.exports
+    });
+    feedPage.setData = (values, callback) => { Object.assign(feedPage.data, values); callback?.(); };
+    feedPage.onLoad(Object.fromEntries(new URL(url, 'https://test.local').searchParams)); feedPage.onShow(); success?.({});
+  };
+  wx.navigateBack = ({ success, fail } = {}) => {
+    if (options.backFails) { fail?.({}); return; }
+    feedPage?.onUnload(); feedPage = null; page.onShow(); success?.({});
+  };
   const close = async (seconds = 10, ended = true) => {
     const ad = ads.at(-1); clock.now += seconds * 1000;
     assert.ok(ad?.handlers.close, 'an actual shown ad must provide its close callback');
     lastCloseAt = clock.now;
     ad.handlers.close(ad.type === 'rewarded' ? { isEnded: ended } : undefined); await settle();
   };
-  const advance = async seconds => { clock.now += seconds * 1000; page.tick(); await settle(); };
+  const advance = async seconds => { clock.now += seconds * 1000; if (!page.hidden) page.tick(); if (feedPage && !feedPage.hidden) feedPage.tick(); await settle(); };
   return { state, user, clock, storage, calls, ads, showAttempts, timers, request, createPage, close, advance,
-    visible: ratio => observerCallback?.({ intersectionRatio: ratio }), get page() { return page; } };
+    back: async () => { wx.navigateBack(); await settle(); },
+    visible: ratio => observerCallback?.({ intersectionRatio: ratio }), get page() { return page; }, get feedPage() { return feedPage; } };
 }
 
 test('an actual SDK 2002 waits before retrying the interstitial without replaying the verified video', async t => {
@@ -353,7 +376,7 @@ test('resuming after the first interstitial receipt never auto-plays the next re
 });
 
 const fallbackConfig = { interstitialFeedFallback: true, sequence: ['rewarded', 'interstitial'], intervalSeconds: 30, feedAdUnitId: 'adunit-feed1111' };
-const feedEvent = h => ({ currentTarget: { dataset: { key: h.page.data.feedViewKey } } });
+const feedEvent = h => ({ currentTarget: { dataset: { key: h.feedPage.data.viewKey } } });
 async function feedSeconds(h, seconds) { for (let n = 0; n < seconds; n++) await h.advance(1); }
 
 test('new flow prefers a successful interstitial, never shows fallback feed, and enforces the final configured wait before one award', async t => {
@@ -375,17 +398,20 @@ test('new flow prefers a successful interstitial, never shows fallback feed, and
 for (const code of [1004, 2002]) test(`SDK ${code} immediately switches to a loaded 30 second feed, then a separate 30 second round wait`, async t => {
   const h = fixture(t, { config: fallbackConfig, interstitialError: code }); await h.page.load();
   const opening = h.page.openSignin(); await settle(); await h.close(20);
-  assert.equal(h.page.data.sheet, 'feed'); assert.equal(h.page.data.adRetryCountdown, 0);
+  assert.ok(h.feedPage); assert.equal(h.page.hidden, true); assert.equal(h.page.data.adRetryCountdown, 0);
   assert.equal(h.calls.filter(call => call.action === 'fallback').length, 1);
-  assert.equal(h.page.currentAttempt.attempt.steps[1].type, 'feed');
-  assert.equal(h.page.data.session.completedRounds, 0);
-  await feedSeconds(h, 5); assert.equal(h.page.data.feedRemaining, 30, 'loading time never counts');
-  await h.page.feedLoaded(feedEvent(h));
-  h.visible(0); await feedSeconds(h, 10); assert.equal(h.page.data.feedRemaining, 30, 'off-screen time never counts');
+  assert.equal(h.feedPage.data.products.length, 4);
+  assert.equal(h.state.coinSignin.sessions[0].completedRounds, 0);
+  await h.feedPage.completeAndReturn(); assert.ok(h.feedPage, 'early return button cannot be called programmatically');
+  await feedSeconds(h, 5); assert.equal(h.feedPage.data.remaining, 30, 'loading time never counts');
+  await h.feedPage.feedLoaded(feedEvent(h));
+  h.visible(0); await feedSeconds(h, 10); assert.equal(h.feedPage.data.remaining, 30, 'off-screen time never counts');
   h.visible(1); await feedSeconds(h, 29);
-  assert.equal(h.page.data.feedRemaining, 1); assert.equal(h.page.data.session.completedRounds, 0);
+  assert.equal(h.feedPage.data.remaining, 1); assert.equal(h.state.coinSignin.sessions[0].completedRounds, 0);
   await feedSeconds(h, 1); await opening;
-  assert.equal(h.page.data.session.completedRounds, 1); assert.equal(h.page.data.countdown, 30);
+  assert.equal(h.feedPage.data.complete, true); assert.equal(h.state.coinSignin.sessions[0].completedRounds, 0, 'countdown alone does not complete a round');
+  await h.feedPage.completeAndReturn(); await settle();
+  assert.equal(h.feedPage, null); assert.equal(h.page.data.session.completedRounds, 1); assert.equal(h.page.data.countdown, 30);
   const before = h.showAttempts.length; await h.page.openSignin(); assert.equal(h.showAttempts.length, before);
   await h.advance(30); assert.equal(h.showAttempts.length, before, 'next rewarded video needs a user tap');
   assert.equal(h.ads.filter(ad => ad.type === 'rewarded').length, 1);
@@ -401,17 +427,21 @@ test('early rewarded close cannot switch to feed or credit a round', async t => 
 test('feed error and page exit preserve the verified video; retry restarts a fresh visible 30 seconds', async t => {
   const h = fixture(t, { config: fallbackConfig }); await h.page.load();
   let opening = h.page.openSignin(); await settle(); await h.close(20);
-  const staleEvent = feedEvent(h), id = h.page.currentAttempt.attempt.id;
-  h.page.feedError({ ...staleEvent, detail: { errCode: 1004 } }); await opening;
-  assert.equal(h.page.data.session.completedRounds, 0); assert.match(h.page.data.error, /信息流/);
-  opening = h.page.openSignin(); await settle(); await h.page.feedLoaded(feedEvent(h)); await feedSeconds(h, 10);
-  assert.equal(h.page.data.feedRemaining, 20);
-  h.page.onHide(); await opening; await h.advance(60); h.page.onShow(); await settle();
+  const staleEvent = feedEvent(h), id = h.state.coinSignin.sessions[0].attempt.id;
+  h.feedPage.feedError({ ...staleEvent, detail: { errCode: 1004 } }); await opening;
+  assert.equal(h.state.coinSignin.sessions[0].completedRounds, 0); assert.match(h.feedPage.data.error, /信息流/);
+  await h.feedPage.load(); await h.feedPage.feedLoaded(feedEvent(h)); await feedSeconds(h, 10);
+  assert.equal(h.feedPage.data.remaining, 20);
+  h.feedPage.onHide(); await h.advance(60); h.feedPage.onShow(); await settle();
+  assert.equal(h.feedPage.data.remaining, 20, 'background time pauses the current display countdown');
+  await h.back();
   assert.equal(h.page.data.busy, false); assert.equal(h.page.currentAttempt.attempt.id, id);
   opening = h.page.openSignin(); await settle();
-  assert.equal(h.page.data.feedRemaining, 30); assert.equal(h.page.data.feedReady, false);
-  h.page.feedError({ ...staleEvent, detail: { errCode: 1004 } }); assert.ok(h.page.feedTask, 'stale component errors are ignored');
-  await h.page.feedLoaded(feedEvent(h)); await feedSeconds(h, 30); await opening;
+  assert.equal(h.feedPage.data.remaining, 30); assert.equal(h.feedPage.data.ready, false);
+  h.feedPage.feedError({ ...staleEvent, detail: { errCode: 1004 } });
+  assert.equal(h.feedPage.data.error, '', 'stale component errors do not affect a newly opened page');
+  await h.feedPage.feedLoaded(feedEvent(h)); await feedSeconds(h, 30); await opening;
+  await h.feedPage.completeAndReturn(); await settle();
   assert.equal(h.page.data.session.completedRounds, 1); assert.equal(h.ads.filter(ad => ad.type === 'rewarded').length, 1);
   assert.equal(h.showAttempts.filter(ad => ad.type === 'interstitial').length, 1, 'feed retry never replays the failed interstitial');
 });
@@ -420,8 +450,9 @@ test('a lost fallback response resumes the server-selected feed without replayin
   const h = fixture(t, { config: fallbackConfig, lostFallback: true }); await h.page.load();
   let opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
   assert.match(h.page.data.error, /fallback response lost/);
-  opening = h.page.openSignin(); await settle(); assert.equal(h.page.data.sheet, 'feed');
-  await h.page.feedLoaded(feedEvent(h)); await feedSeconds(h, 30); await opening;
+  opening = h.page.openSignin(); await settle(); assert.ok(h.feedPage);
+  await h.feedPage.feedLoaded(feedEvent(h)); await feedSeconds(h, 30); await opening;
+  await h.feedPage.completeAndReturn(); await settle();
   assert.equal(h.page.data.session.completedRounds, 1); assert.equal(h.showAttempts.length, 2);
 });
 
@@ -429,16 +460,16 @@ test('interstitial startup timeout switches to feed and feed loading timeout can
   const h = fixture(t, { config: fallbackConfig, stallInterstitial: true }); await h.page.load();
   const opening = h.page.openSignin(); await settle(); await h.close(20);
   const startup = [...h.timers.values()].at(-1); startup(); await settle();
-  assert.equal(h.page.data.sheet, 'feed'); assert.equal(h.page.data.session.completedRounds, 0);
+  assert.ok(h.feedPage); assert.equal(h.state.coinSignin.sessions[0].completedRounds, 0);
   [...h.timers.values()].at(-1)(); await opening;
-  assert.equal(h.page.data.session.completedRounds, 0); assert.match(h.page.data.error, /加载超时/);
+  assert.equal(h.state.coinSignin.sessions[0].completedRounds, 0); assert.match(h.feedPage.data.error, /加载超时/);
 });
 
 test('unsupported native interstitial capability selects feed and paused feed cannot complete the step', async t => {
   const h = fixture(t, { config: fallbackConfig, unsupportedInterstitial: true }); await h.page.load();
   const opening = h.page.openSignin(); await settle(); await h.close(20);
-  assert.equal(h.page.data.sheet, 'feed'); assert.equal(h.calls.find(call => call.action === 'fallback').data.reason, 'unsupported');
-  h.page.pauseFeed(); await opening; assert.equal(h.page.data.session.completedRounds, 0);
+  assert.ok(h.feedPage); assert.equal(h.calls.find(call => call.action === 'fallback').data.reason, 'unsupported');
+  await h.back(); await opening; assert.equal(h.page.data.session.completedRounds, 0);
 });
 
 test('fallback selection and feed completion bind owner, issued token, actual load and duration; repeated calls stay idempotent', async t => {
@@ -490,13 +521,63 @@ test('account switch and explicit pause during feed never report completion, and
   for (const action of ['account', 'pause', 'unload']) {
     const h = fixture(t, { config: fallbackConfig }); await h.page.load();
     const opening = h.page.openSignin(); await settle(); await h.close(20);
-    await h.page.feedLoaded(feedEvent(h)); await h.advance(300);
-    assert.ok(h.page.data.feedRemaining >= 28, 'suspended timers never count the full wall clock gap');
-    if (action === 'account') { h.storage.tgg_user = { id: 'other-user' }; h.page.tick(); }
-    else if (action === 'pause') h.page.pauseFeed();
-    else h.page.onUnload();
+    await h.feedPage.feedLoaded(feedEvent(h)); await h.advance(300);
+    assert.ok(h.feedPage.data.remaining >= 28, 'suspended timers never count the full wall clock gap');
+    if (action === 'account') { h.storage.tgg_user = { id: 'other-user' }; h.feedPage.tick(); }
+    else if (action === 'pause') await h.back();
+    else h.feedPage.onUnload();
     await opening;
     assert.equal(h.state.coinSignin.sessions[0].completedRounds, 0);
     assert.equal(h.calls.filter(call => call.action === 'step').length, 1, 'only the preceding video was confirmed');
   }
+});
+
+test('independent feed duration uses the session snapshot and remains separate from the round interval', async t => {
+  const h = fixture(t, { config: { ...fallbackConfig, feedDisplaySeconds: 12, intervalSeconds: 37 } }); await h.page.load();
+  const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
+  assert.equal(h.feedPage.data.durationSeconds, 12);
+  h.state.config.coinSignin.feedDisplaySeconds = 4;
+  await h.feedPage.feedLoaded(feedEvent(h)); await feedSeconds(h, 11);
+  assert.equal(h.feedPage.data.remaining, 1);
+  await assert.rejects(h.request('/api/coin-signin/step', { data: { ...h.feedPage.context, completionToken: h.feedPage.completionToken,
+    nativeCompletion: { closed: true, isEnded: true, adType: 'feed', visibleMs: 12000 } } }), /12 秒/, 'server enforces the session duration even if the client claims completion');
+  await h.feedPage.completeAndReturn(); assert.equal(h.state.coinSignin.sessions[0].completedRounds, 0);
+  await feedSeconds(h, 1); assert.equal(h.feedPage.data.complete, true);
+  await h.feedPage.completeAndReturn(); await settle();
+  assert.equal(h.page.data.countdown, 37); assert.equal(h.page.data.session.completedRounds, 1);
+});
+
+for (const lostFeedStep of ['before', 'after']) test(`independent feed confirmation with a response lost ${lostFeedStep} commit retries without replay or double credit`, async t => {
+  const h = fixture(t, { config: { ...fallbackConfig, feedDisplaySeconds: 5 }, lostFeedStep }); await h.page.load();
+  const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
+  await h.feedPage.feedLoaded(feedEvent(h)); await feedSeconds(h, 5);
+  const feed = h.feedPage;
+  await feed.completeAndReturn();
+  assert.equal(h.feedPage, feed); assert.match(feed.data.error, /feed response lost/);
+  assert.equal(feed.data.pendingProof, true); assert.ok(h.storage[feed.proofKey()]);
+  await Promise.all([feed.completeAndReturn(), feed.completeAndReturn()]); await settle();
+  assert.equal(h.feedPage, null); assert.equal(h.page.data.session.completedRounds, 1);
+  assert.equal(h.storage[feed.proofKey()], undefined); assert.equal(h.showAttempts.length, 2);
+});
+
+test('a failed feed navigation leaves the existing step resumable and recommendation failures do not block feed completion', async t => {
+  const h = fixture(t, { config: { ...fallbackConfig, feedDisplaySeconds: 1 }, navigationFails: true }); await h.page.load();
+  const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
+  assert.match(h.page.data.error, /打开失败/); assert.equal(h.page.data.busy, false);
+  assert.equal(h.page.currentAttempt.attempt.steps[1].type, 'feed');
+  const p = fixture(t, { config: { ...fallbackConfig, feedDisplaySeconds: 1 }, productsFail: true }); await p.page.load();
+  const open = p.page.openSignin(); await settle(); await p.close(20); await open;
+  assert.match(p.feedPage.data.productsError, /推荐商品/);
+  await p.feedPage.feedLoaded(feedEvent(p)); await feedSeconds(p, 1); await p.feedPage.completeAndReturn(); await settle();
+  assert.equal(p.page.data.session.completedRounds, 1);
+});
+
+test('return navigation failure never double-confirms a completed feed step', async t => {
+  const h = fixture(t, { config: { ...fallbackConfig, feedDisplaySeconds: 1 }, backFails: true }); await h.page.load();
+  const opening = h.page.openSignin(); await settle(); await h.close(20); await opening;
+  await h.feedPage.feedLoaded(feedEvent(h)); await feedSeconds(h, 1); await h.feedPage.completeAndReturn();
+  assert.equal(h.feedPage.data.confirmed, true); assert.equal(h.state.coinSignin.sessions[0].completedRounds, 1);
+  const count = h.calls.filter(c => c.action === 'step').length;
+  await h.feedPage.completeAndReturn();
+  assert.equal(h.calls.filter(c => c.action === 'step').length, count);
 });

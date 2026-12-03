@@ -1,5 +1,5 @@
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const labels = { rewarded: '激励视频', interstitial: '插屏', feed: '信息流', fallback: '切换信息流', FEED_NOT_COMPLETED: '信息流未完成 30 秒展示', FALLBACK_NOT_ALLOWED: '不能切换信息流', created: '创建成功', load_start: '开始加载', load_success: '加载成功',
+const labels = { rewarded: '激励视频', interstitial: '插屏', feed: '信息流', fallback: '切换信息流', FEED_NOT_COMPLETED: '信息流未完成配置的展示时长', FALLBACK_NOT_ALLOWED: '不能切换信息流', created: '创建成功', load_start: '开始加载', load_success: '加载成功',
   show_start: '请求展示', show_success: '展示调用成功', close: '关闭', error: 'SDK 错误', cancel: '取消', timeout: '超时', unsupported: '不支持',
   accepted: '服务端通过', rejected: '服务端拒绝', create: '创建', load: '加载', show: '展示', active: '播放',
   start: '开始签到', round: '获取本轮', begin: '开始步骤', step: '核对步骤', claim: '领取积分',

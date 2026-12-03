@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+import json
+import sys
 import shutil
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -742,7 +744,133 @@ def overview(paths):
     return out
 
 
+def signin_feed_preview():
+    """Review-only design for the dedicated feed page; does not change mini-program code."""
+    folder = ASSETS / 'signin-feed-20261203'
+    products = [json.loads(p.read_text(encoding='utf-8')) for p in sorted(folder.glob('product-*.json'))]
+    if len(products) < 4:
+        raise RuntimeError('Cache the first four public homepage recommendations before rendering the preview')
+    deep, muted, accent = '#173F32', '#7A8A81', '#087E59'
+
+    def label(ui, x, y, text, size=12, color=deep, bold=False, anchor=None):
+        ui.text((x, y), text, color, font(size, bold), anchor)
+
+    def photo(ui, name, box):
+        bounds = tuple(sp(v) for v in box)
+        src = Image.open(folder / name).convert('RGB')
+        fitted = ImageOps.contain(src, (bounds[2] - bounds[0], bounds[3] - bounds[1]), Image.Resampling.LANCZOS)
+        ui.im.paste(fitted, (bounds[0] + (bounds[2] - bounds[0] - fitted.width) // 2,
+                            bounds[1] + (bounds[3] - bounds[1] - fitted.height) // 2))
+
+    def wrap(ui, text, max_width, size=11):
+        rows, current = [], ''
+        f = font(size)
+        for c in text:
+            if ui.d.textlength(current + c, font=f) > sp(max_width):
+                rows.append(current); current = c
+            else:
+                current += c
+        if current:
+            rows.append(current)
+        return rows[:2]
+
+    def screen(ready=False):
+        ui = UI(bg='#F5F8F4')
+        ui.rr((0, 0, 390, 88), 0, '#F5F8F4')
+        label(ui, 25, 14, '9:41', 13, deep, True)
+        for i in range(4):
+            ui.rr((307 + i * 4, 24 - i * 2, 309 + i * 4, 27), 1, deep)
+        label(ui, 329, 15, '5G', 10)
+        ui.rr((349, 17, 371, 27), 3, None, deep)
+        ui.rr((351, 19, 367, 25), 1, deep)
+        ui.line((374, 20, 374, 24), deep, 2)
+        ui.line((25, 57, 18, 64, 25, 71), deep, 2)
+        label(ui, 195, 64, '好物推荐', 16, deep, True, 'mm')
+        ui.rr((294, 49, 374, 78), 15, '#FFFFFF', '#E0E7DE')
+        label(ui, 315, 63, '···', 16, deep, True, 'mm')
+        ui.line((337, 56, 337, 71), '#E0E7DE')
+        ui.d.ellipse(tuple(sp(v) for v in (348, 57, 361, 70)), outline=deep, width=sp(1.5))
+        ui.d.ellipse(tuple(sp(v) for v in (352, 61, 357, 66)), fill=deep)
+
+        ui.rr((16, 100, 374, 189), 20, '#E6F0E4' if not ready else '#E0F0E5')
+        ui.d.ellipse(tuple(sp(v) for v in (30, 117, 35, 122)), fill=accent)
+        label(ui, 42, 112, '签到进行中 · 已完成视频进度保留', 10, '#547460')
+        label(ui, 30, 134, '再停留 18 秒' if not ready else '已完成本次展示', 22, deep, True)
+        label(ui, 30, 166, '倒计时结束后，可返回继续签到' if not ready else '点击下方按钮，返回继续签到', 11, '#607A68')
+        bounds = tuple(sp(v) for v in (301, 116, 355, 170))
+        ui.d.ellipse(bounds, outline='#C5D9C3', width=sp(4))
+        ui.d.arc(bounds, -90, 65 if not ready else 269, fill=accent, width=sp(4))
+        if ready:
+            ui.line((316, 142, 324, 150, 340, 133), accent, 3)
+        else:
+            label(ui, 328, 141, '18', 22, accent, True, 'mm')
+            label(ui, 328, 158, '秒', 9, '#60806A', anchor='mm')
+
+        # Neutral wireframe for the real native creative; no invented advertisement.
+        ui.rr((16, 203, 374, 393), 16, '#FFFFFF', '#DFE6DE')
+        ui.rr((29, 216, 59, 233), 4, '#F1F4F0')
+        label(ui, 44, 224, '广告', 8, '#819085', anchor='mm')
+        label(ui, 353, 224, '···', 13, '#84928A', True, 'mm')
+        ui.rr((34, 248, 356, 363), 12, '#F1F5F0')
+        ui.d.ellipse(tuple(sp(v) for v in (81, 263, 126, 308)), fill='#E2EADF')
+        ui.d.polygon([(sp(57), sp(350)), (sp(140), sp(291)), (sp(189), sp(327))], fill='#E2EADF')
+        ui.d.polygon([(sp(141), sp(350)), (sp(225), sp(282)), (sp(317), sp(350))], fill='#E7EEE4')
+        label(ui, 195, 284, '微信信息流广告', 17, '#617866', True, 'mm')
+        label(ui, 195, 311, '此处展示实际投放内容', 11, '#87958A', anchor='mm')
+        label(ui, 195, 379, '广告内容由微信提供', 9, '#929D94', anchor='mm')
+
+        label(ui, 16, 412, '最新推荐', 18, deep, True)
+        label(ui, 374, 420, '精选 4 件', 10, '#7F8E81', anchor='rm')
+        label(ui, 16, 440, '看看今天的上新好物', 11, muted)
+
+        for i, product in enumerate(products[:4]):
+            x, y = 16 + (i % 2) * 186, 465 + (i // 2) * 142
+            ui.rr((x, y, x + 172, y + 130), 13, '#FFFFFF', '#E8EDE5')
+            photo(ui, product['image'], (x + 8, y + 6, x + 164, y + 68))
+            lines = wrap(ui, product['name'], 152, 11)
+            for row, line in enumerate(lines):
+                label(ui, x + 10, y + 72 + row * 15, line, 11, deep)
+            price = f"{float(product['cashPrice']):.2f}".rstrip('0').rstrip('.')
+            if '/500g' in str(product.get('regularPrice')):
+                price += '/500g'
+            label(ui, x + 10, y + 108, '¥' + price, 13, '#C35938', True)
+            label(ui, x + 162, y + 117, '会员价', 9, '#8B9B8D', anchor='rm')
+
+        ui.rr((0, 755, 390, 844), 0, '#FFFFFF')
+        ui.line((0, 755, 390, 755), '#E7ECE4')
+        ui.rr((16, 767, 374, 813), 13, accent if ready else '#DCE4DA')
+        label(ui, 195, 790, '返回并完成签到' if ready else '返回并完成签到（18 秒）',
+              15, '#FFFFFF' if ready else '#83937F', True, 'mm')
+        label(ui, 195, 828, '手动返回签到页，继续后续流程' if ready else '倒计时结束后，按钮即可点击', 10, '#869384', anchor='mm')
+        ui.rr((150, 839, 240, 842), 2, '#223B2B')
+        return ui
+
+    generated = []
+    for ready, name in [(False, 'signin-feed-countdown-20261203.png'), (True, 'signin-feed-ready-20261203.png')]:
+        target = OUT / name
+        screen(ready).save(target)
+        generated.append(target)
+
+    # A single review board presents both states at a readable mobile scale.
+    board = Image.new('RGB', (sp(842), sp(987)), '#EAF0E7')
+    draw = ImageDraw.Draw(board)
+    draw.text((sp(25), sp(20)), '签到 · 独立信息流展示页', font=font(23, True), fill=deep)
+    draw.text((sp(25), sp(59)), '倒计时由后台设置  /  商品同步首页推荐  /  完成后手动返回', font=font(12), fill=muted)
+    for index, title in enumerate(['01  倒计时中 · 按钮不可点击', '02  计时完成 · 按钮可点击']):
+        x = 23 + index * 406
+        draw.text((sp(x), sp(92)), title, font=font(13, True), fill=deep)
+        board.paste(Image.open(generated[index]), (sp(x), sp(123)))
+    target = OUT / 'signin-feed-design-20261203.png'
+    board.save(target, optimize=True)
+    generated.append(target)
+    for path in generated:
+        print(path)
+
+
 def main():
+    if '--signin-feed-preview' in sys.argv:
+        signin_feed_preview()
+        return
     ensure_assets()
     paths = []
     for filename, maker in SCREENS:

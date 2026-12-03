@@ -224,8 +224,8 @@ test("user and admin frontends support core click flows", async (t) => {
     await adminPage.evaluate(`document.querySelector('[data-config-form="coinSignin"] [name="rewardCoins"]').value = '12'`);
     const signinScreenshot = await adminPage.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
     fs.writeFileSync(path.join(os.tmpdir(), "tgg-coin-signin-settings.png"), Buffer.from(signinScreenshot.data, "base64"));
-    await adminPage.fillFormAndSubmit('[data-config-form="coinSignin"]', { sequence: 'rewarded,interstitial', interstitialFeedFallback: true, intervalSeconds: 30 });
-    await adminPage.waitForExpression(`fetch('/api/admin/config',{headers:{Authorization:'Bearer '+localStorage.getItem('tggAdminToken')}}).then(r=>r.json()).then(c=>c.coinSignin?.interstitialFeedFallback===true && c.coinSignin?.intervalSeconds===30 && c.coinSignin?.sequence.join(',')==='rewarded,interstitial')`);
+    await adminPage.fillFormAndSubmit('[data-config-form="coinSignin"]', { sequence: 'rewarded,interstitial', interstitialFeedFallback: true, intervalSeconds: 30, feedDisplaySeconds: 18 });
+    await adminPage.waitForExpression(`fetch('/api/admin/config',{headers:{Authorization:'Bearer '+localStorage.getItem('tggAdminToken')}}).then(r=>r.json()).then(c=>c.coinSignin?.interstitialFeedFallback===true && c.coinSignin?.intervalSeconds===30 && c.coinSignin?.feedDisplaySeconds===18 && c.coinSignin?.sequence.join(',')==='rewarded,interstitial')`);
     assert.equal(await adminPage.evaluate(`document.querySelector('[name="interstitialFeedFallback"]').checked`), true);
     await adminPage.click('button[data-view="dashboard"]');
     await runAdminRepairPatrol(adminPage, userPage);

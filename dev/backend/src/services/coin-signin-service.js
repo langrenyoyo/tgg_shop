@@ -45,7 +45,7 @@ function attemptView(attempt, c) {
   return { id: attempt.id, expiresAt: attempt.expiresAt, nextStep: attempt.nextStep, completed: attempt.completed,
     steps: attempt.steps.map(step => ({ id: step.id, type: step.feedFallback ? 'feed' : step.type,
       adUnitId: step.feedFallback ? c.feedAdUnitId : step.type === "rewarded" ? c.rewardedAdUnitId : c.interstitialAdUnitId,
-      ...(step.feedFallback ? { durationSeconds: 30 } : {}) })) };
+      ...(step.feedFallback ? { durationSeconds: c.feedDisplaySeconds ?? 30 } : {}) })) };
 }
 async function transaction(state, fn, persist, rewardMutation) {
   return exclusive(state, async () => {
@@ -171,8 +171,9 @@ async function execute(state, user, action, input = {}, deps = {}) {
           // Bind reports to an issued step, authenticated owner and server time.
           const report = input.nativeCompletion;
           if (!step.completionToken || input.completionToken !== step.completionToken || !Number.isFinite(step.beganAt)) return fail(409, '请完整观看当前广告后再继续', 'STEP_TOKEN_INVALID');
-          if (step.feedFallback && (!Number.isFinite(step.feedBeganAt) || now - step.feedBeganAt < 30000
-            || report?.adType !== 'feed' || report?.isEnded !== true || !Number.isSafeInteger(report?.visibleMs) || report.visibleMs < 30000)) return fail(409, '请在本页完成 30 秒信息流广告展示后再继续', 'FEED_NOT_COMPLETED');
+          const feedSeconds = s.config.feedDisplaySeconds ?? 30;
+          if (step.feedFallback && (!Number.isFinite(step.feedBeganAt) || now - step.feedBeganAt < feedSeconds * 1000
+            || report?.adType !== 'feed' || report?.isEnded !== true || !Number.isSafeInteger(report?.visibleMs) || report.visibleMs < feedSeconds * 1000)) return fail(409, `请在展示页完成 ${feedSeconds} 秒信息流广告展示后再继续`, 'FEED_NOT_COMPLETED');
           if (now - step.beganAt < (step.type === 'rewarded' ? 1000 : 500)) return fail(409, '请完整观看当前广告后再继续', 'STEP_TOO_EARLY');
           if (report?.closed !== true || step.type === 'rewarded' && report.isEnded !== true) return fail(409, '请完整观看当前广告后再继续', 'STEP_NOT_COMPLETED');
           receipt = { receiptId: `wx-client:${attempt.id}:${step.id}` };

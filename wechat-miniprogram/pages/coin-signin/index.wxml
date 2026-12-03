@@ -15,18 +15,10 @@
   </view>
   <view class="badges">固定奖励　·　无抽奖　·　无盲盒</view>
   <view class="fine">完成全部轮次后领取固定积分，每日仅可领取一次。</view>
-  <tgg-ad-slot wx:if="{{sheet !== 'feed'}}" kind="feed"/>
+  <tgg-ad-slot wx:if="{{pageVisible && !busy && !feedNavigating}}" kind="feed"/>
   <view wx:if="{{sheet}}" class="mask" catchtouchmove="noop"><view class="dialog">
     <block wx:if="{{sheet === 'exit'}}"><view class="symbol warning">↗</view><view class="dialog-title">要暂时离开签到吗？</view><view class="description">已完成轮数将保留；本轮已确认的步骤在有效期内保留，返回后可继续。</view><view class="notice">已完成 {{session.completedRounds}} / {{session.rounds}} 轮<view>退出不扣除已有积分。</view></view><view class="actions"><button bindtap="cancelExit">取消</button><button class="primary" bindtap="confirmExit">确定退出</button></view></block>
     <block wx:elif="{{sheet === 'success'}}"><view class="symbol">✓</view><view class="dialog-title">签到成功，奖励已到账</view><view class="reward">+{{session.rewardCoins}}<text> 积分</text></view><view class="description">我的积分 {{balanceCoins}}</view><button class="primary" bindtap="closeSuccess">返回签到首页</button><view class="fine">今日已领取，明天再来。</view></block>
-    <block wx:elif="{{sheet === 'feed'}}">
-      <view class="dialog-title">信息流广告</view>
-      <view class="description">插屏暂时无法展示，本轮改为展示信息流广告。已完成的激励视频无需重看。</view>
-      <view class="feed-countdown">{{feedReady ? feedRemaining + ' 秒' : '广告加载中…'}}</view>
-      <view id="signinFeedAd" class="signin-feed-ad"><ad-custom wx:if="{{feedUnitId}}" unit-id="{{feedUnitId}}" data-key="{{feedViewKey}}" bindload="feedLoaded" binderror="feedError"/></view>
-      <view class="fine">请保持广告在当前页面可见，完成 30 秒展示后进入轮间等待。</view>
-      <button class="text-button" bindtap="pauseFeed">稍后继续</button>
-    </block>
     <block wx:else><view class="symbol">☀</view><view class="dialog-title">{{sheet === 'claiming' ? '正在确认奖励' : session.completedRounds >= session.rounds ? '轮次已完成，领取奖励吧' : '距离今天的奖励更近一步'}}</view>
       <view class="description">本次签到需要完成 {{session.rounds}} 轮</view><view class="dots"><view wx:for="{{dots}}" wx:key="number" class="dot {{item.done ? 'done' : ''}}">{{item.done ? '✓' : item.number}}</view></view>
       <view class="description">已完成 {{session.completedRounds}} / {{session.rounds}} 轮</view><view wx:if="{{adLabel}}" class="notice">{{adLabel}}</view>

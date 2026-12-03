@@ -2027,7 +2027,7 @@ paths:
   /api/coin-signin/fallback:
     post:
       tags: [Growth]
-      summary: Replace an unavailable interstitial with a 30 second feed step
+      summary: Replace an unavailable interstitial with a timed feed step
       description: Requires native mode, interstitialFeedFallback enabled in the session snapshot, a verified prior rewarded video and the issued interstitial completion token. The client requests this only after an SDK error, unsupported capability or 15 second startup timeout. This selects feed without advancing progress and rotates the completion token; retrying the original token is idempotent. SDK error reports are client assertions, not platform-signed receipts.
       requestBody:
         required: true
@@ -2043,7 +2043,7 @@ paths:
                 completionToken: { type: string }
                 reason: { type: string, enum: [sdk_error, unsupported, timeout] }
       responses:
-        "200": { description: Status and attempt with current step type feed and durationSeconds 30; no round credited }
+        "200": { description: Status and attempt with current step type feed and snapshot durationSeconds (default 30); no round credited }
         "401": { description: Login required }
         "409": { description: Fallback disabled, wrong owner or token, wrong order or expired attempt }
         "503": { description: Activity or feed ad configuration unavailable }
@@ -2070,7 +2070,7 @@ paths:
                     closed: { type: boolean }
                     isEnded: { type: boolean }
                     adType: { type: string, enum: [feed], description: Required for a feed fallback }
-                    visibleMs: { type: integer, minimum: 30000, description: Required client report of active visible display duration for feed fallback; server also checks elapsed time since feedLoaded }
+                    visibleMs: { type: integer, minimum: 1000, description: Required client report of active visible display duration for feed fallback; must meet the session feedDisplaySeconds (default 30) in milliseconds. Server also checks elapsed time since feedLoaded. Submitted only when the user taps the enabled return button on the dedicated page. }
       responses:
         "200":
           description: Verified status and updated attempt
@@ -4205,7 +4205,8 @@ components:
         minRounds: { type: integer, minimum: 1, maximum: 10, default: 2 }
         maxRounds: { type: integer, minimum: 1, maximum: 10, default: 4 }
         intervalSeconds: { type: integer, minimum: 0, maximum: 300, default: 30 }
-        interstitialFeedFallback: { type: boolean, default: false, description: Requires sequence rewarded then interstitial and a feed ad ID when enabled. Unavailable interstitials may be replaced by 30 seconds of loaded feed display; final configured round wait also applies before claim. Existing sessions retain their snapshot. }
+        interstitialFeedFallback: { type: boolean, default: false, description: Requires sequence rewarded then interstitial and a feed ad ID when enabled. Unavailable interstitials may be replaced by a configured duration of loaded feed display on a dedicated page; final configured round wait also applies before claim. Existing sessions retain their snapshot. }
+        feedDisplaySeconds: { type: integer, minimum: 1, maximum: 300, default: 30, description: Dedicated feed page display countdown, independent of intervalSeconds. New sessions snapshot this duration; historical sessions without the field require 30 seconds. }
         rewardCoins: { type: integer, minimum: 1, maximum: 100000, default: 10 }
         rewardAsset: { type: string, enum: [points, coins], description: Points for new admin configuration; omitted historical settings retain independent coins }
         sequence:
@@ -4256,7 +4257,7 @@ components:
                   id: { type: string }
                   type: { type: string, enum: [interstitial, rewarded, feed] }
                   adUnitId: { type: string }
-                  durationSeconds: { type: integer, enum: [30], description: Present for a selected feed fallback }
+                  durationSeconds: { type: integer, minimum: 1, maximum: 300, description: Present for a selected feed fallback; session feedDisplaySeconds or 30 for historical sessions }
     PublicPickupSite:
       type: object
       additionalProperties: false

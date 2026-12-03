@@ -5,12 +5,13 @@ const { createSigninAdReporter } = require('../../utils/signin-ad-diagnostics');
 const makeKey = () => "signin:" + Date.now() + ":" + Math.random().toString(36).slice(2);
 Page({
   data: { loading: true, busy: false, error: "", needLogin: false, unavailableReason: "", session: null, config: {}, balanceCoins: 0, sheet: "", countdown: 0, adRetryCountdown: 0, dots: [], pendingStep: false, adLabel: "", nativeAdFlow: false, stepProgress: "", autoResumeInterstitial: false,
-    feedUnitId: '', feedViewKey: '', feedRemaining: 30, feedReady: false },
+    pageVisible: false, feedNavigating: false },
   onShow() {
     const owner = wx.getStorageSync("tgg_user")?.id;
     const returningFromAd = this.adLifecycleHidden && owner === this.owner && Boolean(wx.getStorageSync("tgg_token"));
     if (owner !== this.owner) { this.currentAttempt = null; this.autoResumeAttemptId = null; this.userInitiatedAttemptId = null; this.adRetryAt = 0; }
     this.hidden = false; this.adLifecycleHidden = false; this.owner = owner; clearInterval(this.timer);
+    this.setData({ pageVisible: true, feedNavigating: false });
     // An ad's own hide/show cycle must not cancel or reload the active callback chain.
     if (!returningFromAd || !this.data.busy) {
       const restored = this.load(returningFromAd), version = this.version;
@@ -23,7 +24,7 @@ Page({
     this.timer = setInterval(() => this.tick(), 1000);
   },
   onHide() {
-    this.feedTask?.cancel();
+    this.setData({ pageVisible: false });
     if (this.data.nativeAdFlow && this.adTask && !this.disposed) {
       this.hidden = true; this.adLifecycleHidden = true; clearInterval(this.timer); return;
     }
@@ -57,7 +58,7 @@ Page({
     if (status.nativeAdFlow && hasAttempt) this.currentAttempt = status.attempt ? status : null;
     const attempt = this.currentAttempt && session && this.currentAttempt.session.id === session.id ? this.currentAttempt.attempt : null;
     const next = attempt && !attempt.completed ? attempt.steps[attempt.nextStep] : null;
-    const stepProgress = attempt && !attempt.completed ? `本轮已完成 ${attempt.nextStep}/${attempt.steps.length} 步${next ? '，下一步：' + (next.type === 'feed' ? '30 秒信息流广告' : next.type === 'interstitial' ? '插屏广告' : '激励视频') : ''}；完成全部步骤才计为一轮。` : '';
+    const stepProgress = attempt && !attempt.completed ? `本轮已完成 ${attempt.nextStep}/${attempt.steps.length} 步${next ? '，下一步：' + (next.type === 'feed' ? `${next.durationSeconds || 30} 秒信息流广告` : next.type === 'interstitial' ? '插屏广告' : '激励视频') : ''}；完成全部步骤才计为一轮。` : '';
     const pendingStep = Boolean(pending && session && pending.sessionId === session.id && !session.claimed && session.completedRounds < session.rounds
       && (!status.nativeAdFlow || !hasAttempt || status.attempt && pending.attemptId === status.attempt.id));
     if (pending && !pendingStep) wx.removeStorageSync(this.storageKey());
@@ -69,7 +70,6 @@ Page({
     else wx.disableAlertBeforeUnload?.();
   },
   tick() {
-    this.tickFeedAd();
     const previousRetry = this.data.adRetryCountdown;
     this.setData({ countdown: Math.max(0, Math.ceil(((this.data.session?.nextAt || 0) - Date.now() - (this.offset || 0)) / 1000)),
       adRetryCountdown: Math.max(0, Math.ceil(((this.adRetryAt || 0) - Date.now()) / 1000)) });
@@ -162,6 +162,10 @@ Page({
       }
       this.apply(result);
       if (this.hidden || this.data.sheet === 'exit') return { result, sheet: '' };
+      if (step.type === 'feed') {
+        await this.openFeedPage(result.session.id, result.attempt.id, step.id);
+        return;
+      }
       if (this.data.nativeAdFlow && step.type === 'interstitial' && !result.config.interstitialFeedFallback) {
         this.autoResumeAttemptId = result.attempt.id;
         this.setData({ autoResumeInterstitial: true });
@@ -182,9 +186,7 @@ Page({
       }
       this.setData({ adLabel: `本轮第 ${result.attempt.nextStep + 1}/${result.attempt.steps.length} 步 · ${step.type === 'feed' ? '信息流广告' : step.type === "rewarded" ? "激励视频" : "插屏广告"}` });
       let nativeCompletion;
-      if (step.type === 'feed') {
-        nativeCompletion = await this.showFeedAd(step, { sessionId: result.session.id, attemptId: result.attempt.id, stepId: step.id, completionToken }, alive, reporter);
-      } else {
+      {
         const adTask = this.adTask = showSigninAd(step, reporter);
         try { nativeCompletion = await adTask.promise; }
         catch (error) {
@@ -214,68 +216,15 @@ Page({
     this.autoResumeAttemptId = null; this.userInitiatedAttemptId = null; this.adRetryAt = 0; this.setData({ autoResumeInterstitial: false, stepProgress: '' });
     return { result, sheet: this.data.nativeAdFlow && result.session.completedRounds < result.session.rounds ? '' : "progress" };
   },
-  showFeedAd(step, context, alive, reporter) {
-    return new Promise((resolve, reject) => {
-      const started = Date.now(), key = makeKey();
-      const report = (event, extra = {}) => { try { reporter?.({ event, phase: task.ready ? 'active' : 'load', elapsedMs: Math.max(0, Date.now() - started), ...extra }); } catch {} };
-      const finish = (error, value) => {
-        if (this.feedTask !== task) return;
-        clearTimeout(task.timeout);
-        try { task.observer?.disconnect(); } catch { /* Cleanup must not leave the sign-in operation pending. */ }
-        this.feedTask = null;
-        this.setData({ feedUnitId: '', feedReady: false, feedRemaining: 30 });
-        error ? reject(error) : resolve(value);
-      };
-      const task = this.feedTask = { key, context, alive, ready: false, loading: false, visible: !wx.createIntersectionObserver,
-        elapsedMs: 0, lastTick: Date.now(), report, finish,
-        cancel: () => { report('cancel'); finish(new Error('信息流展示已暂停，已完成的视频保留，继续后重新展示 30 秒')); } };
-      report('created'); report('load_start');
-      task.timeout = setTimeout(() => { report('timeout'); finish(new Error('信息流广告加载超时，请稍后重试，已完成视频保留')); }, 15000);
-      this.setData({ sheet: 'feed', feedUnitId: step.adUnitId, feedViewKey: key, feedRemaining: 30, feedReady: false }, () => {
-        if (this.feedTask !== task || !wx.createIntersectionObserver) return;
-        try {
-          task.observer = wx.createIntersectionObserver(this, { thresholds: [0, 0.5, 1] });
-          task.observer.relativeToViewport().observe('#signinFeedAd', entry => {
-            if (this.feedTask !== task) return;
-            task.visible = entry.intersectionRatio >= 0.5; task.lastTick = Date.now();
-          });
-        } catch { task.visible = false; task.finish(new Error('无法确认信息流广告展示，请更新微信后重试')); }
-      });
-    });
-  },
-  async feedLoaded(event) {
-    const task = this.feedTask;
-    if (!task || task.key !== event.currentTarget.dataset.key || task.ready || task.loading || !task.alive()) return;
-    task.loading = true; clearTimeout(task.timeout); task.report('load_success');
+  async openFeedPage(sessionId, attemptId, stepId) {
+    this.setData({ feedNavigating: true, sheet: '' });
     try {
-      await request('/api/coin-signin/begin', { method: 'POST', data: { ...task.context, feedLoaded: true } });
-      if (this.feedTask !== task || !task.alive()) return;
-      task.ready = true; task.lastTick = Date.now(); task.report('show_success');
-      this.setData({ feedReady: true });
-    } catch (error) { task.finish(error); }
+      await new Promise((resolve, reject) => wx.navigateTo({
+        url: '/pages/signin-feed/index?' + Object.entries({ sessionId, attemptId, stepId }).map(([key, value]) => key + '=' + encodeURIComponent(value)).join('&'),
+        success: resolve, fail: () => reject(new Error('信息流展示页打开失败，请重试，已完成视频保留'))
+      }));
+    } catch (error) { this.setData({ feedNavigating: false }); throw error; }
   },
-  feedError(event) {
-    const task = this.feedTask;
-    if (!task || task.key !== event.currentTarget.dataset.key) return;
-    const code = Number(event.detail?.errCode);
-    task.report('error', { errCode: Number.isSafeInteger(code) ? code : null });
-    task.finish(new Error('信息流广告暂时无法展示，请稍后重试，已完成的视频保留'));
-  },
-  tickFeedAd() {
-    const task = this.feedTask;
-    if (!task) return;
-    if (!task.alive()) { task.cancel(); return; }
-    const now = Date.now(), delta = Math.max(0, Math.min(1500, now - task.lastTick));
-    task.lastTick = now;
-    if (!task.ready || !task.visible || this.hidden || this.data.sheet !== 'feed') return;
-    task.elapsedMs += delta;
-    this.setData({ feedRemaining: Math.max(0, Math.ceil((30000 - task.elapsedMs) / 1000)) });
-    if (task.elapsedMs >= 30000) {
-      task.report('close', { isEnded: true });
-      task.finish(null, { closed: true, isEnded: true, adType: 'feed', visibleMs: task.elapsedMs });
-    }
-  },
-  pauseFeed() { this.feedTask?.cancel(); },
   async retryVerification(entryOnly = false) {
     await this.perform(async alive => {
       const pending = wx.getStorageSync(this.storageKey());

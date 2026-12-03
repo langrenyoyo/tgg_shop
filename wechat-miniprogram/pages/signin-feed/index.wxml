@@ -1,0 +1,30 @@
+<view class="feed-page">
+  <view class="progress-card">
+    <view class="progress-copy"><view class="kicker"><text class="status-dot"></text>签到进行中 · 已完成视频进度保留</view>
+      <view class="progress-title">{{complete || confirmed ? '已完成本次展示' : loading || !ready ? '准备展示好物' : '再停留 ' + remaining + ' 秒'}}</view>
+      <view class="progress-hint">{{complete || confirmed ? '点击下方按钮，返回继续签到' : '倒计时结束后，可返回继续签到'}}</view>
+    </view>
+    <view class="count-ring {{complete || confirmed ? 'count-complete' : ''}}"><view wx:if="{{complete || confirmed}}" class="checkmark"></view><block wx:else><view>{{remaining}}</view><text>秒</text></block></view>
+  </view>
+  <view class="feed-ad-card" id="signinFeedAd">
+    <ad-custom wx:if="{{unitId}}" unit-id="{{unitId}}" data-key="{{viewKey}}" bindload="feedLoaded" binderror="feedError"/>
+    <view wx:elif="{{confirmed}}" class="ad-state">本次展示已完成</view>
+    <view wx:elif="{{loading}}" class="ad-state">正在读取广告配置…</view>
+    <view wx:else class="ad-state">{{error || '正在加载广告…'}}</view>
+  </view>
+  <view wx:if="{{error && (unitId || confirmed)}}" class="notice">{{error}}</view>
+  <button wx:if="{{error && !pendingProof && !confirmed}}" class="retry" bindtap="load" disabled="{{busy || loading}}">重新加载</button>
+  <view class="recommend-heading"><view>最新推荐</view><text wx:if="{{products.length}}">精选 {{products.length}} 件</text></view>
+  <view class="recommend-subtitle">看看今天的上新好物</view>
+  <view wx:if="{{productsLoading}}" class="products-state">正在为你挑选好物…</view>
+  <view wx:elif="{{productsError}}" class="products-state">{{productsError}}<text bindtap="loadProducts">重新加载</text></view>
+  <view wx:elif="{{!products.length}}" class="products-state">好物正在上新，稍后再来看看</view>
+  <view class="product-grid"><view class="product-card" wx:for="{{products}}" wx:key="id" data-id="{{item.id}}" bindtap="openProduct">
+    <image wx:if="{{item.image}}" src="{{item.image}}" class="product-image" mode="aspectFit"/>
+    <view wx:else class="product-image image-empty">商品图片待更新</view>
+    <view class="product-name">{{item.name}}</view><view class="product-bottom"><text class="product-price">{{item.price}}</text><text class="price-label">{{item.priceLabel}}</text></view>
+  </view></view>
+  <view class="return-bar"><button class="return-button" bindtap="completeAndReturn" loading="{{busy}}" disabled="{{busy || !confirmed && (!complete || remaining > 0 || error && !pendingProof)}}">{{confirmed ? '返回签到页面' : complete ? '返回并完成签到' : '返回并完成签到（' + remaining + ' 秒）'}}</button>
+    <view>{{complete || confirmed ? '手动返回签到页，继续后续流程' : '倒计时结束后，按钮即可点击'}}</view>
+  </view>
+</view>

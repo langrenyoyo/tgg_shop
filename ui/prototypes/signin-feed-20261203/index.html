@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>签到独立信息流页 · 设计预览</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#eaf0e7;color:#173f32;font-family:"Microsoft YaHei",system-ui,sans-serif}
+    .preview{max-width:1000px;margin:0 auto;padding:32px 24px;display:grid;grid-template-columns:1fr 390px;gap:48px;align-items:start}
+    .intro{position:sticky;top:36px;padding-top:12px}.eyebrow{font-size:12px;color:#778878;letter-spacing:2px}.intro h1{font-size:30px;line-height:1.45;margin:16px 0}.intro p{font-size:14px;color:#6a7f6d;line-height:1.9}
+    .controls{background:#f8fbf7;padding:20px;border-radius:18px;margin:25px 0}.controls label{display:block;font-size:13px;margin-bottom:10px}input{width:90px;padding:9px;border:1px solid #cedbca;border-radius:7px;font:inherit;color:#173f32;background:white}
+    .controls button{background:white;border:1px solid #cedbca;padding:10px 13px;border-radius:9px;font:inherit;font-size:12px;color:#173f32;cursor:pointer;margin:10px 6px 0 0}
+    .controls .start{background:#087e59;color:white;border-color:#087e59}.control-note{font-size:11px!important;line-height:1.7!important}.state{border-left:3px solid #9eba9a;padding-left:13px;font-size:13px;line-height:1.8;color:#59715c}
+    .phone{width:390px;max-width:100%;background:#f5f8f4;box-shadow:0 18px 70px #3452361a;border:1px solid #dfe7da;border-radius:28px;overflow:hidden;position:relative}
+    .status{height:42px;padding:14px 24px 0;display:flex;justify-content:space-between;font-size:12px;font-weight:700}.status small{font-weight:400;letter-spacing:1px}.nav{height:46px;display:flex;align-items:center;justify-content:space-between;padding:0 17px}.nav strong{font-size:16px}.back{font-size:27px;line-height:1;width:76px}.capsule{border:1px solid #e0e7de;background:white;border-radius:18px;width:80px;height:29px;display:flex;justify-content:space-evenly;align-items:center;font-size:14px}.capsule i{height:14px;border-right:1px solid #dce5d9}
+    main{padding:12px 16px 0}.progress{border-radius:20px;background:#e6f0e4;padding:13px 14px;position:relative;min-height:90px}.progress .kicker{font-size:10px;color:#547460;margin-bottom:7px}.progress .kicker::before{content:"";display:inline-block;width:5px;height:5px;background:#087e59;border-radius:50%;margin-right:7px}.progress h2{font-size:22px;margin:0 0 6px;font-weight:750;line-height:1.2}.progress p{font-size:11px;color:#607a68;margin:0}.ring{position:absolute;right:19px;top:16px;width:55px;height:55px;border-radius:50%;background:conic-gradient(#087e59 calc(var(--progress, .4)*360deg),#c5d9c3 0);display:grid;place-items:center}.ring:before{content:"";position:absolute;inset:4px;border-radius:50%;background:#e6f0e4}.ring span{position:relative;z-index:1;text-align:center;color:#087e59;font-size:23px;font-weight:700;line-height:1}.ring small{display:block;font-size:9px;font-weight:400;margin-top:4px}
+    .ad{border:1px solid #dfe6de;border-radius:16px;background:white;margin-top:14px;padding:13px;min-height:191px}.ad-label{font-size:9px;color:#819085;display:flex;justify-content:space-between;align-items:center}.ad-label span{background:#f1f4f0;border-radius:4px;padding:3px 7px}.ad-label b{letter-spacing:2px;font-size:14px}.ad-creative{height:115px;display:flex;flex-direction:column;justify-content:center;align-items:center;background:#f1f5f0;margin:14px 4px 0;border-radius:12px;position:relative;overflow:hidden;isolation:isolate}.ad-creative:before{content:"";position:absolute;z-index:-1;width:200px;height:90px;background:#e3ecdf;transform:rotate(-33deg);left:-15px;top:75px}.ad-creative strong{color:#617866;font-size:17px}.ad-creative small{font-size:11px;color:#87958a;margin-top:10px}.ad-source{font-size:9px;color:#929d94;text-align:center;margin:10px 0 0}
+    .section-head{display:flex;align-items:center;justify-content:space-between;margin:17px 0 5px}.section-head h3{font-size:18px;margin:0}.section-head span{font-size:10px;color:#7f8e81}.subtitle{font-size:11px;color:#7a8a81;margin:0 0 12px}.products{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px;padding-bottom:16px}.product{background:white;border:1px solid #e8ede5;border-radius:13px;overflow:hidden;padding:6px 9px 8px;min-width:0}.product img{width:100%;height:65px;object-fit:contain;display:block}.product h4{font-size:11px;line-height:1.4;font-weight:400;margin:5px 0 7px;min-height:31px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.price{display:flex;align-items:center;justify-content:space-between;gap:5px}.price strong{font-size:13px;color:#c35938}.price small{font-size:9px;color:#8b9b8d;white-space:nowrap}
+    .footer{padding:12px 16px 10px;border-top:1px solid #e7ece4;background:white;position:sticky;bottom:0}.return{border:0;border-radius:13px;background:#087e59;color:white;width:100%;height:46px;font:700 15px "Microsoft YaHei",sans-serif;cursor:pointer}.return:disabled{background:#dce4da;color:#83937f;cursor:not-allowed}.footer p{font-size:10px;color:#869384;text-align:center;margin:10px 0 4px}.home-indicator{background:#223b2b;border-radius:3px;width:90px;height:3px;margin:10px auto 0}.returned{display:none;padding:60px 30px;text-align:center;min-height:600px}.returned h2{font-size:24px}.returned p{line-height:1.9;color:#6a7f6d;font-size:14px}.returned .check{width:70px;height:70px;border-radius:50%;background:#e0f0e5;color:#087e59;font-size:36px;display:grid;place-items:center;margin:0 auto 25px}
+    @media(max-width:800px){.preview{display:flex;flex-direction:column;align-items:center;gap:20px;padding:20px 12px}.intro{position:static;max-width:390px;width:100%;padding:0}.intro h1{font-size:23px;margin:9px 0}.controls{margin:12px 0}.intro p{margin:8px 0}.phone{border-radius:20px}.state{margin-bottom:10px}}
+  </style>
+</head>
+<body>
+<div class="preview">
+  <aside class="intro">
+    <div class="eyebrow">小鹿超级省 · 页面设计预览</div>
+    <h1>独立信息流展示页</h1>
+    <p>一个独立页面，集中展示信息流与首页推荐好物。倒计时完成后，由用户点击按钮返回签到页，继续本轮及后续流程。</p>
+    <div class="controls">
+      <label for="duration">模拟后台设置的展示倒计时（秒）</label>
+      <input id="duration" type="number" min="5" max="300" value="30">
+      <div><button class="start" id="start">开始倒计时</button><button id="complete">预览完成状态</button><button id="reset">重置设计稿</button></div>
+      <p class="control-note">本页仅演示界面交互，不请求微信广告、不提交签到、不发放积分。实际广告内容由微信提供，商品为本次读取的首页推荐快照。</p>
+    </div>
+    <div class="state" aria-live="polite" id="state">当前为倒计时中：底部按钮不可点击。</div>
+    <p class="control-note">正式接入时：广告加载成功后才计时；进入后台暂停；倒计时结束不自动跳转。左上角提前离开不算完成。</p>
+  </aside>
+  <section class="phone">
+    <div class="status"><span>9:41</span><small>▂▃▅▇　5G　▰</small></div>
+    <div class="nav"><span class="back">‹</span><strong>好物推荐</strong><div class="capsule"><b>···</b><i></i><span>◉</span></div></div>
+    <div id="feedView">
+      <main>
+        <div class="progress"><div class="kicker">签到进行中 · 已完成视频进度保留</div><h2 id="title">再停留 18 秒</h2><p id="hint">倒计时结束后，可返回继续签到</p><div class="ring" id="ring"><span id="remaining">18<small>秒</small></span></div></div>
+        <div class="ad"><div class="ad-label"><span>广告</span><b>···</b></div><div class="ad-creative"><strong>微信信息流广告</strong><small>此处展示实际投放内容</small></div><p class="ad-source">广告内容由微信提供</p></div>
+        <div class="section-head"><h3>最新推荐</h3><span>精选 4 件</span></div><p class="subtitle">看看今天的上新好物</p>
+        <div class="products">
+          <article class="product"><img src="../../v17/assets/signin-feed-20261203/product-1.webp" alt="柠檬味薄荷糖"><h4>优之唯品无糖薄荷糖柠檬味16g</h4><div class="price"><strong>¥3.02</strong><small>会员价</small></div></article>
+          <article class="product"><img src="../../v17/assets/signin-feed-20261203/product-2.webp" alt="西瓜味薄荷糖"><h4>优之唯品无糖薄荷糖西瓜味16g</h4><div class="price"><strong>¥3.02</strong><small>会员价</small></div></article>
+          <article class="product"><img src="../../v17/assets/signin-feed-20261203/product-3.webp" alt="香辣味虎皮凤爪"><h4>【散称】王小卤虎皮凤爪香辣味</h4><div class="price"><strong>¥36.05/500g</strong><small>会员价</small></div></article>
+          <article class="product"><img src="../../v17/assets/signin-feed-20261203/product-4.webp" alt="卤香味虎皮凤爪"><h4>【散称】王小卤虎皮凤爪卤香味</h4><div class="price"><strong>¥36.05/500g</strong><small>会员价</small></div></article>
+        </div>
+      </main>
+      <footer class="footer"><button id="return" class="return" disabled>返回并完成签到（18 秒）</button><p id="footHint">倒计时结束后，按钮即可点击</p><div class="home-indicator"></div></footer>
+    </div>
+    <div class="returned" id="returned"><div class="check">✓</div><h2>返回签到页</h2><p>核对本次广告展示完成结果<br>接着执行轮间倒计时<br>继续下一轮或完成当日签到</p><p>这是返回后的交互示意。</p></div>
+  </section>
+</div>
+<script>
+  const $ = id => document.getElementById(id);
+  let total = 30, remaining = 18, timer;
+  function render() {
+    const ready = remaining === 0;
+    $('title').textContent = ready ? '已完成本次展示' : `再停留 ${remaining} 秒`;
+    $('hint').textContent = ready ? '点击下方按钮，返回继续签到' : '倒计时结束后，可返回继续签到';
+    $('remaining').innerHTML = ready ? '✓' : remaining + '<small>秒</small>';
+    $('ring').style.setProperty('--progress', (total - remaining) / total);
+    $('return').disabled = !ready;
+    $('return').textContent = ready ? '返回并完成签到' : `返回并完成签到（${remaining} 秒）`;
+    $('footHint').textContent = ready ? '手动返回签到页，继续后续流程' : '倒计时结束后，按钮即可点击';
+    $('state').textContent = ready ? '当前为计时完成：点击底部按钮后才返回签到页。' : '当前为倒计时中：底部按钮不可点击。';
+  }
+  function restore() { $('feedView').style.display = ''; $('returned').style.display = 'none'; }
+  $('start').onclick = () => {
+    clearInterval(timer); restore();
+    total = Math.min(300, Math.max(5, Math.round(Number($('duration').value) || 30)));
+    $('duration').value = total; remaining = total; render();
+    timer = setInterval(() => { if (document.hidden) return; remaining = Math.max(0, remaining - 1); render(); if (!remaining) clearInterval(timer); }, 1000);
+  };
+  $('complete').onclick = () => { clearInterval(timer); restore(); remaining = 0; render(); };
+  $('reset').onclick = () => { clearInterval(timer); restore(); total = 30; remaining = 18; $('duration').value = 30; render(); };
+  $('return').onclick = () => { if (remaining) return; $('feedView').style.display = 'none'; $('returned').style.display = 'block'; $('state').textContent = '已模拟返回：信息流页面卸载，签到页核对完成结果并继续流程。'; };
+  render();
+</script>
+</body>
+</html>

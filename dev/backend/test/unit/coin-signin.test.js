@@ -45,6 +45,7 @@ test('coin signin configuration validates atomically and permits disabled drafts
   for (const change of [{ minRounds: 5, maxRounds: 2 }, { rewardCoins: 1.5 }, { minRounds: 0 }, { sequence: ['interstitial'] },
     { sequence: ['rewarded', 'bogus'] }, { rewardedAdUnitId: 'fake' }, { enabled: 'true' }, { unknown: true },
     { interstitialFeedFallback: 'true' }, { interstitialFeedFallback: true, feedAdUnitId: '' },
+    { feedDisplaySeconds: 0 }, { feedDisplaySeconds: 301 }, { feedDisplaySeconds: 1.5 }, { feedDisplaySeconds: '30' },
     { interstitialFeedFallback: true, feedAdUnitId: 'adunit-feed1111', sequence: ['interstitial', 'rewarded'] }]) {
     const before = JSON.stringify(f.state);
     assert.equal(admin.updateConfig(f.state, { coinSignin: { ...f.state.config.coinSignin, ...change } }, actor).ok, false);

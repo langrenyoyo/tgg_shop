@@ -1,5 +1,5 @@
 const defaults = Object.freeze({ enabled: false, minRounds: 2, maxRounds: 4, intervalSeconds: 30, rewardCoins: 10,
-  sequence: ["rewarded", "interstitial"], interstitialFeedFallback: false,
+  sequence: ["rewarded", "interstitial"], interstitialFeedFallback: false, feedDisplaySeconds: 30,
   bannerAdUnitId: "", feedAdUnitId: "", interstitialAdUnitId: "", rewardedAdUnitId: "" });
 const adFields = ["bannerAdUnitId", "feedAdUnitId", "interstitialAdUnitId", "rewardedAdUnitId"];
 function config(state) { return { ...defaults, ...(state.config.coinSignin || {}) }; }
@@ -9,6 +9,7 @@ function validate(value) {
   if (value.rewardAsset !== undefined && !['points', 'coins'].includes(value.rewardAsset)) return "签到奖励类型无效";
   if (typeof value.enabled !== "boolean") return "请选择签到开关";
   if (value.interstitialFeedFallback !== undefined && typeof value.interstitialFeedFallback !== 'boolean') return '请选择插屏失败后的信息流替代开关';
+  if (value.feedDisplaySeconds !== undefined && (!Number.isSafeInteger(value.feedDisplaySeconds) || value.feedDisplaySeconds < 1 || value.feedDisplaySeconds > 300)) return '信息流展示倒计时须为 1 至 300 的整数秒';
   for (const [key, min, max] of [["minRounds", 1, 10], ["maxRounds", 1, 10], ["intervalSeconds", 0, 300], ["rewardCoins", 1, 100000]]) {
     if (!Number.isSafeInteger(value[key]) || value[key] < min || value[key] > max) return `${key} 须为 ${min} 至 ${max} 的整数`;
   }
