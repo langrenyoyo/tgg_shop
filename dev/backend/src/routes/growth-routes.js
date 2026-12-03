@@ -34,7 +34,7 @@ async function handleGrowthRoutes(ctx) {
     const result = await adDiagnostics.accept(user.id, await ctx.readBody(req));
     return send(ctx.res, result.ok ? 200 : result.status, result);
   }
-  const coinAction = url.pathname.match(/^\/api\/coin-signin\/(start|round|begin|step|claim)$/);
+  const coinAction = url.pathname.match(/^\/api\/coin-signin\/(start|round|begin|step|fallback|claim)$/);
   if (req.method === "POST" && coinAction) {
     const input = await ctx.readBody(req);
     const started = Date.now();

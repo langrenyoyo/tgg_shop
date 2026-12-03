@@ -1,5 +1,5 @@
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const labels = { rewarded: '激励视频', interstitial: '插屏', created: '创建成功', load_start: '开始加载', load_success: '加载成功',
+const labels = { rewarded: '激励视频', interstitial: '插屏', feed: '信息流', fallback: '切换信息流', FEED_NOT_COMPLETED: '信息流未完成 30 秒展示', FALLBACK_NOT_ALLOWED: '不能切换信息流', created: '创建成功', load_start: '开始加载', load_success: '加载成功',
   show_start: '请求展示', show_success: '展示调用成功', close: '关闭', error: 'SDK 错误', cancel: '取消', timeout: '超时', unsupported: '不支持',
   accepted: '服务端通过', rejected: '服务端拒绝', create: '创建', load: '加载', show: '展示', active: '播放',
   start: '开始签到', round: '获取本轮', begin: '开始步骤', step: '核对步骤', claim: '领取积分',
@@ -17,7 +17,7 @@ export function signinDiagnosticsPanel() {
     <p class="note">手机端记录需要更新小程序后采集；历史缺失记录无法补录。手机端展示回调仅用于排查，不作为积分发放凭据。日志按容量轮换，最多保留约 6 MiB，每次显示最新 100 条。</p>
     <div class="config-form">
       <label>日期（北京时间）<input type="date" data-ad-filter="date"></label>
-      <label>广告类型<select data-ad-filter="adType"><option value="">全部</option><option value="rewarded">激励视频</option><option value="interstitial">插屏</option></select></label>
+      <label>广告类型<select data-ad-filter="adType"><option value="">全部</option><option value="rewarded">激励视频</option><option value="interstitial">插屏</option><option value="feed">信息流</option></select></label>
       <label>记录来源<select data-ad-filter="source"><option value="">全部</option><option value="client">手机端</option><option value="server">服务端</option></select></label>
       <label>小程序版本<select data-ad-filter="envVersion"><option value="">全部</option><option value="release">正式版</option><option value="trial">体验版</option><option value="develop">开发版</option></select></label>
       <label>版本号<input data-ad-filter="appVersion" maxlength="40" placeholder="例如 1.0.0"></label>

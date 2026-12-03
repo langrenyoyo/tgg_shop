@@ -8,7 +8,7 @@ function native(t) {
   t.after(() => { if (previous === undefined) delete process.env.SIGNIN_AD_VERIFICATION_MODE; else process.env.SIGNIN_AD_VERIFICATION_MODE = previous; });
   const state = createSeed(), user = state.users[0];
   state.config.coinSignin = { ...structuredClone(rules.defaults), enabled: true, rewardAsset: 'points', minRounds: 2, maxRounds: 2,
-    sequence: ['interstitial', 'rewarded', 'interstitial'],
+    sequence: ['interstitial', 'rewarded', 'interstitial'], intervalSeconds: 20,
     rewardedAdUnitId: 'adunit-rewarded01', interstitialAdUnitId: 'adunit-interstitial01' };
   state.coinSignin = { sessions: [], ledger: [] };
   const deps = { now: Date.parse('2026-11-26T03:00:00Z'), persist: async () => {} };
@@ -151,6 +151,6 @@ test('pages keep one static ad slot and prefer feed where both formats existed',
     assert.ok(slots.length <= 1, `${page} must not contain multiple static ad slots`);
   }
   for (const page of ['coin-signin', 'membership']) assert.doesNotMatch(read(page), /<tgg-ad-slot\s*\/>/);
-  for (const page of ['customer-service', 'membership', 'coin-signin']) assert.match(read(page), /<tgg-ad-slot kind="feed"\/>/);
+  for (const page of ['customer-service', 'membership', 'coin-signin']) assert.match(read(page), /<tgg-ad-slot\b[^>]*kind="feed"[^>]*\/>/);
   assert.ok(read('invite').indexOf('<tgg-ad-slot') < read('invite').indexOf('邀请有礼'));assert.doesNotMatch(read('tasks'), /攒积分，兑好物/);
 });

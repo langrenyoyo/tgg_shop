@@ -1349,6 +1349,7 @@ function buildConfigPayload(group, formData) {
     coinSignin: () => ({ coinSignin: {
       rewardAsset: 'points',
       enabled: formData.get("enabled") === "on", minRounds: Number(formData.get("minRounds")), maxRounds: Number(formData.get("maxRounds")),
+      interstitialFeedFallback: formData.get('interstitialFeedFallback') === 'on',
       intervalSeconds: Number(formData.get("intervalSeconds")), rewardCoins: Number(formData.get("rewardCoins")),
       sequence: String(formData.get("sequence") || "").split(/[,，\s]+/).filter(Boolean),
       ...Object.fromEntries(["bannerAdUnitId", "feedAdUnitId", "interstitialAdUnitId", "rewardedAdUnitId"].map(key => [key, String(formData.get(key) || "").trim()]))

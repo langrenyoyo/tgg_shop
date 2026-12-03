@@ -97,7 +97,7 @@ function createLog({ directory = process.env.TGG_SIGNIN_AD_LOG_DIR || path.resol
       return append([{ at: new Date().toISOString(), source: 'server', userRef: userRef(user.id), action,
         event: result.ok ? 'accepted' : 'rejected', status: result.ok ? 200 : result.status || 500,
         code: result.ok ? 'OK' : safeId(result.code) || (result.status >= 500 ? 'INTERNAL_ERROR' : 'SIGNIN_REJECTED'), elapsedMs: Math.max(0, elapsedMs),
-        sessionId: session?.id || '', attemptId: attempt?.id || '', stepId: step?.id || '', adType: step?.type || '',
+        sessionId: session?.id || '', attemptId: attempt?.id || '', stepId: step?.id || '', adType: step?.feedFallback ? 'feed' : step?.type || '',
         round: session ? session.completedRounds + (attempt?.completed ? 0 : 1) : null,
         completedRounds: session?.completedRounds ?? null, nextStep: attempt?.nextStep ?? null }]);
     } catch { return false; }

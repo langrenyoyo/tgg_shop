@@ -43,7 +43,9 @@ function status(state, user, now = Date.now(), provider = verifier) {
 }
 function attemptView(attempt, c) {
   return { id: attempt.id, expiresAt: attempt.expiresAt, nextStep: attempt.nextStep, completed: attempt.completed,
-    steps: attempt.steps.map(step => ({ id: step.id, type: step.type, adUnitId: step.type === "rewarded" ? c.rewardedAdUnitId : c.interstitialAdUnitId })) };
+    steps: attempt.steps.map(step => ({ id: step.id, type: step.feedFallback ? 'feed' : step.type,
+      adUnitId: step.feedFallback ? c.feedAdUnitId : step.type === "rewarded" ? c.rewardedAdUnitId : c.interstitialAdUnitId,
+      ...(step.feedFallback ? { durationSeconds: 30 } : {}) })) };
 }
 async function transaction(state, fn, persist, rewardMutation) {
   return exclusive(state, async () => {
@@ -87,6 +89,7 @@ async function execute(state, user, action, input = {}, deps = {}) {
       }
       if (s.claimedAt) return fail(409, "奖励流水待核对，请联系客服");
       if (s.completedRounds !== s.rounds) return fail(409, "请先完成全部签到轮次");
+      if (s.config.interstitialFeedFallback && now < s.nextAt) return fail(409, '请等待本轮倒计时结束后领取积分', 'ROUND_COOLDOWN');
       const points = s.config.rewardAsset === 'points';
       const pointKey = `signin-points:${user.id}:${date}`;
       if (points && state.pointLedger.some(entry => entry.idempotencyKey === pointKey)) return fail(409, "签到积分流水需核对，请联系客服");
@@ -125,21 +128,41 @@ async function execute(state, user, action, input = {}, deps = {}) {
         steps: s.config.sequence.map(type => ({ id: id(), type, receiptId: null })), createdAt: now };
       return { ...status(state, user, now, provider), attempt: attemptView(s.attempt, s.config) };
     }
-    if (action === "begin" || action === "step") {
+    if (action === "begin" || action === "step" || action === 'fallback') {
       const attempt = s.attempt;
       if (!attempt || attempt.id !== input.attemptId || attempt.expiresAt <= now) return fail(409, "本轮已失效，请重新获取", 'ATTEMPT_EXPIRED');
       const index = attempt.steps.findIndex(step => step.id === input.stepId);
       if (index < 0 || index > attempt.nextStep) return fail(409, "请按顺序完成本轮广告", 'STEP_ORDER_INVALID');
       if (index < attempt.nextStep) return { ...status(state, user, now, provider), attempt: attemptView(attempt, s.config) };
-      const step = attempt.steps[index], adUnitId = step.type === "rewarded" ? s.config.rewardedAdUnitId : s.config.interstitialAdUnitId;
+      const step = attempt.steps[index];
       const native = provider === verifier && verifier.nativeMode();
+      if (action === 'fallback') {
+        if (!native || !s.config.interstitialFeedFallback || step.type !== 'interstitial'
+          || !attempt.steps.slice(0, index).some(previous => previous.type === 'rewarded' && previous.receiptId)
+          || !step.completionToken || ![step.completionToken, step.fallbackFromToken].filter(Boolean).includes(input.completionToken)
+          || !['sdk_error', 'unsupported', 'timeout'].includes(input.reason)) return fail(409, '当前步骤不能切换信息流广告', 'FALLBACK_NOT_ALLOWED');
+        if (!s.config.feedAdUnitId) return fail(503, '信息流广告位尚未配置', 'FEED_NOT_CONFIGURED');
+        if (!step.feedFallback) {
+          step.feedFallback = true;
+          step.fallbackFromToken = step.completionToken;
+          step.completionToken = crypto.randomBytes(24).toString('hex');
+          step.beganAt = now;
+        }
+        return { ...status(state, user, now, provider), attempt: attemptView(attempt, s.config) };
+      }
+      const adType = step.feedFallback ? 'feed' : step.type;
+      const adUnitId = step.feedFallback ? s.config.feedAdUnitId : step.type === 'rewarded' ? s.config.rewardedAdUnitId : s.config.interstitialAdUnitId;
       if (action === 'begin') {
         if (!native) return fail(409, '当前签到使用服务端广告验证');
         step.completionToken ||= crypto.randomBytes(24).toString('hex');
         step.beganAt ||= now;
+        if (input.feedLoaded === true) {
+          if (!step.feedFallback || input.completionToken !== step.completionToken) return fail(409, '信息流广告展示凭据无效', 'STEP_TOKEN_INVALID');
+          step.feedBeganAt ||= now;
+        }
         return { ...status(state, user, now, provider), completionToken: step.completionToken,
           diagnosticToken: diagnostics.issueToken({ userId: user.id, sessionId: s.id, attemptId: attempt.id,
-            stepId: step.id, adType: step.type, adUnitId, round: s.completedRounds + 1 }, now) };
+            stepId: step.id, adType, adUnitId, round: s.completedRounds + 1 }, now) };
       }
       let receipt;
       try {
@@ -148,6 +171,8 @@ async function execute(state, user, action, input = {}, deps = {}) {
           // Bind reports to an issued step, authenticated owner and server time.
           const report = input.nativeCompletion;
           if (!step.completionToken || input.completionToken !== step.completionToken || !Number.isFinite(step.beganAt)) return fail(409, '请完整观看当前广告后再继续', 'STEP_TOKEN_INVALID');
+          if (step.feedFallback && (!Number.isFinite(step.feedBeganAt) || now - step.feedBeganAt < 30000
+            || report?.adType !== 'feed' || report?.isEnded !== true || !Number.isSafeInteger(report?.visibleMs) || report.visibleMs < 30000)) return fail(409, '请在本页完成 30 秒信息流广告展示后再继续', 'FEED_NOT_COMPLETED');
           if (now - step.beganAt < (step.type === 'rewarded' ? 1000 : 500)) return fail(409, '请完整观看当前广告后再继续', 'STEP_TOO_EARLY');
           if (report?.closed !== true || step.type === 'rewarded' && report.isEnded !== true) return fail(409, '请完整观看当前广告后再继续', 'STEP_NOT_COMPLETED');
           receipt = { receiptId: `wx-client:${attempt.id}:${step.id}` };

@@ -15,7 +15,7 @@ function adFailure(result = {}) {
     { adCode: Number.isFinite(code) ? code : null, retryAfterSeconds: wait });
 }
 function showSigninAd(step, reporter) {
-  let ad, timer, settled = false, cancel, phase = 'create';
+  let ad, timer, startupTimer, settled = false, cancel, phase = 'create';
   const started = Date.now();
   const report = (event, extra = {}) => {
     try { reporter?.({ event, phase, elapsedMs: Math.max(0, Date.now() - started), ...extra }); } catch { /* Diagnostics never block an ad. */ }
@@ -23,7 +23,7 @@ function showSigninAd(step, reporter) {
   const promise = new Promise((resolve, reject) => {
     const finish = (error, result) => {
       if (settled) return;
-      settled = true; clearTimeout(timer);
+      settled = true; clearTimeout(timer); clearTimeout(startupTimer);
       try { ad?.offClose?.(closed); ad?.offError?.(failed); ad?.destroy?.(); } catch { /* Cleanup is best effort. */ }
       error ? reject(error) : resolve(result);
     };
@@ -37,6 +37,7 @@ function showSigninAd(step, reporter) {
     const failed = result => {
       if (settled) return;
       const error = adFailure(result);
+      error.fallbackReason = 'sdk_error';
       report('error', { errCode: error.adCode });
       if (step.type === 'interstitial' && error.retryAfterSeconds) interstitialRetryAt = Math.max(interstitialRetryAt, Date.now() + error.retryAfterSeconds * 1000);
       finish(error);
@@ -46,15 +47,19 @@ function showSigninAd(step, reporter) {
       if (!step.adUnitId) { report('unsupported'); return finish(new Error("广告位尚未配置")); }
       if (step.type === "rewarded" && wx.createRewardedVideoAd) ad = wx.createRewardedVideoAd({ adUnitId: step.adUnitId, multiton: true });
       else if (step.type === "interstitial" && wx.createInterstitialAd) ad = wx.createInterstitialAd({ adUnitId: step.adUnitId });
-      else { report('unsupported'); return finish(new Error("当前微信版本不支持该广告，请更新微信")); }
+      else { report('unsupported'); return finish(Object.assign(new Error("当前微信版本不支持该广告，请更新微信"), { fallbackReason: 'unsupported' })); }
       report('created');
       ad.onClose(closed); ad.onError(failed);
       timer = setTimeout(() => { if (!settled) report('timeout'); finish(adFailure()); }, 10 * 60000);
+      if (step.type === 'interstitial') startupTimer = setTimeout(() => {
+        if (settled) return;
+        report('timeout'); finish(Object.assign(adFailure(), { fallbackReason: 'timeout' }));
+      }, 15000);
       phase = 'load'; report('load_start');
       Promise.resolve(ad.load()).then(() => {
         if (settled) return;
         report('load_success'); phase = 'show'; report('show_start');
-        return Promise.resolve(ad.show()).then(() => { if (!settled) { report('show_success'); phase = 'active'; } });
+        return Promise.resolve(ad.show()).then(() => { if (!settled) { clearTimeout(startupTimer); report('show_success'); phase = 'active'; } });
       }).catch(failed);
     } catch (error) { failed(error); }
   });

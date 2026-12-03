@@ -43,7 +43,9 @@ test('coin signin configuration validates atomically and permits disabled drafts
   const f = fixture(), actor = { role: { id: 'super_admin', permissions: ['*'] } };
   assert.equal(rules.validate(structuredClone(rules.defaults)), null);
   for (const change of [{ minRounds: 5, maxRounds: 2 }, { rewardCoins: 1.5 }, { minRounds: 0 }, { sequence: ['interstitial'] },
-    { sequence: ['rewarded', 'bogus'] }, { rewardedAdUnitId: 'fake' }, { enabled: 'true' }, { unknown: true }]) {
+    { sequence: ['rewarded', 'bogus'] }, { rewardedAdUnitId: 'fake' }, { enabled: 'true' }, { unknown: true },
+    { interstitialFeedFallback: 'true' }, { interstitialFeedFallback: true, feedAdUnitId: '' },
+    { interstitialFeedFallback: true, feedAdUnitId: 'adunit-feed1111', sequence: ['interstitial', 'rewarded'] }]) {
     const before = JSON.stringify(f.state);
     assert.equal(admin.updateConfig(f.state, { coinSignin: { ...f.state.config.coinSignin, ...change } }, actor).ok, false);
     assert.equal(JSON.stringify(f.state), before);

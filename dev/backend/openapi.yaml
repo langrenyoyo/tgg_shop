@@ -70,7 +70,7 @@ paths:
       security: [{ AdminBearerAuth: [] }]
       parameters:
         - { in: query, name: date, schema: { type: string, format: date }, description: Calendar date in Asia/Shanghai }
-        - { in: query, name: adType, schema: { type: string, enum: [rewarded, interstitial] } }
+        - { in: query, name: adType, schema: { type: string, enum: [rewarded, interstitial, feed] } }
         - { in: query, name: source, schema: { type: string, enum: [client, server] } }
         - { in: query, name: envVersion, schema: { type: string, enum: [develop, trial, release] } }
         - { in: query, name: appVersion, schema: { type: string } }
@@ -2005,7 +2005,7 @@ paths:
     post:
       tags: [Growth]
       summary: Issue the owner's next native-ad step completion token
-      description: Available only when SIGNIN_AD_VERIFICATION_MODE=wechat_client. Binds a token to the current owner, date, session, attempt and ordered step, records server start time, and awards no progress.
+      description: Available only when SIGNIN_AD_VERIFICATION_MODE=wechat_client. Binds a token to the current owner, date, session, attempt and ordered step, records server start time, and awards no progress. For a server-selected feed fallback, call again with feedLoaded=true and the issued completionToken after the ad-custom load callback to start the server duration check.
       requestBody:
         required: true
         content:
@@ -2017,11 +2017,36 @@ paths:
                 sessionId: { type: string }
                 attemptId: { type: string }
                 stepId: { type: string }
+                feedLoaded: { type: boolean, description: True only after the feed fallback ad loaded }
+                completionToken: { type: string, description: Required when feedLoaded=true }
       responses:
-        "200": { description: Current status plus private per-step completionToken }
+        "200": { description: Current status plus private per-step completionToken and diagnosticToken }
         "401": { description: Login required }
         "409": { description: Step not current, expired session, wrong mode or operation in progress }
         "503": { description: Activity unavailable }
+  /api/coin-signin/fallback:
+    post:
+      tags: [Growth]
+      summary: Replace an unavailable interstitial with a 30 second feed step
+      description: Requires native mode, interstitialFeedFallback enabled in the session snapshot, a verified prior rewarded video and the issued interstitial completion token. The client requests this only after an SDK error, unsupported capability or 15 second startup timeout. This selects feed without advancing progress and rotates the completion token; retrying the original token is idempotent. SDK error reports are client assertions, not platform-signed receipts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId, attemptId, stepId, completionToken, reason]
+              properties:
+                sessionId: { type: string }
+                attemptId: { type: string }
+                stepId: { type: string }
+                completionToken: { type: string }
+                reason: { type: string, enum: [sdk_error, unsupported, timeout] }
+      responses:
+        "200": { description: Status and attempt with current step type feed and durationSeconds 30; no round credited }
+        "401": { description: Login required }
+        "409": { description: Fallback disabled, wrong owner or token, wrong order or expired attempt }
+        "503": { description: Activity or feed ad configuration unavailable }
   /api/coin-signin/step:
     post:
       tags: [Growth]
@@ -2044,6 +2069,8 @@ paths:
                   properties:
                     closed: { type: boolean }
                     isEnded: { type: boolean }
+                    adType: { type: string, enum: [feed], description: Required for a feed fallback }
+                    visibleMs: { type: integer, minimum: 30000, description: Required client report of active visible display duration for feed fallback; server also checks elapsed time since feedLoaded }
       responses:
         "200":
           description: Verified status and updated attempt
@@ -4177,7 +4204,8 @@ components:
         enabled: { type: boolean, default: false }
         minRounds: { type: integer, minimum: 1, maximum: 10, default: 2 }
         maxRounds: { type: integer, minimum: 1, maximum: 10, default: 4 }
-        intervalSeconds: { type: integer, minimum: 0, maximum: 300, default: 20 }
+        intervalSeconds: { type: integer, minimum: 0, maximum: 300, default: 30 }
+        interstitialFeedFallback: { type: boolean, default: false, description: Requires sequence rewarded then interstitial and a feed ad ID when enabled. Unavailable interstitials may be replaced by 30 seconds of loaded feed display; final configured round wait also applies before claim. Existing sessions retain their snapshot. }
         rewardCoins: { type: integer, minimum: 1, maximum: 100000, default: 10 }
         rewardAsset: { type: string, enum: [points, coins], description: Points for new admin configuration; omitted historical settings retain independent coins }
         sequence:
@@ -4226,8 +4254,9 @@ components:
                 type: object
                 properties:
                   id: { type: string }
-                  type: { type: string, enum: [interstitial, rewarded] }
+                  type: { type: string, enum: [interstitial, rewarded, feed] }
                   adUnitId: { type: string }
+                  durationSeconds: { type: integer, enum: [30], description: Present for a selected feed fallback }
     PublicPickupSite:
       type: object
       additionalProperties: false
