@@ -156,7 +156,7 @@ test('real API route exposes trace ID, records authorization failures and preser
   const response = await call('/api/orders', { paymentMode: 'cash', fulfillmentType: 'pickup', items: [{ productId: product.id, quantity: 1 }], idempotencyKey: 'timed-order-once' }, { authorization: 'Bearer ' + token });
   assert.equal(response.status, 201);
   const trace = (await timing.query({ traceId: response.headers['X-Payment-Trace-Id'] })).rows[0];
-  assert.equal(trace.status, 201); assert.equal(trace.orderId, response.body.id); assert.ok(trace.components.database.count > 0);
+  assert.equal(trace.status, 201); assert.equal(trace.orderId, response.body.id); assert.equal(trace.components.database.count, 1);
   assert.equal(trace.components.pospal.count, 0); assert.equal(trace.components.lfwin.count, 0);
 });
 

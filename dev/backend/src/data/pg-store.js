@@ -10,6 +10,8 @@ let pool;
 let initialized = false;
 let saveChain = Promise.resolve();
 let expectedPayload = null;
+let expectedEntries = null;
+let expectedVersion = null;
 let writeConflict = false;
 
 function getPool() {
@@ -36,17 +38,21 @@ async function initPgState() {
     `);
     const result = USE_LITERAL_SQL
       ? await client.query(`SELECT state_json FROM ${qualifiedTable("app_state")} WHERE state_id = ${sqlLiteral(DEFAULT_STATE_ID)}`)
-      : await client.query(`SELECT state_json FROM ${qualifiedTable("app_state")} WHERE state_id = $1`, [DEFAULT_STATE_ID]);
+      : await client.query(`SELECT state_json, xmin::text AS row_version FROM ${qualifiedTable("app_state")} WHERE state_id = $1`, [DEFAULT_STATE_ID]);
     if (result.rowCount) {
       const storedState = parseStateJson(result.rows[0].state_json);
       const storedPayload = USE_LITERAL_SQL ? result.rows[0].state_json : JSON.stringify(storedState);
+      if (!USE_LITERAL_SQL) {
+        expectedVersion = rowVersion(result);
+        expectedEntries = snapshotEntries(storedState);
+      }
       const normalizedState = normalizeState(storedState);
       const normalizedPayload = JSON.stringify(normalizedState);
       expectedPayload = storedPayload;
       if (normalizedPayload !== storedPayload) {
         const normalizedResult = USE_LITERAL_SQL
           ? await client.query(`UPDATE ${qualifiedTable("app_state")} SET state_json = ${sqlLiteral(normalizedPayload)}, updated_at = NOW() WHERE state_id = ${sqlLiteral(DEFAULT_STATE_ID)} AND state_json = ${sqlLiteral(storedPayload)}`)
-          : await client.query(`UPDATE ${qualifiedTable("app_state")} SET state_json = $2::jsonb, updated_at = NOW() WHERE state_id = $1 AND state_json = $3::jsonb`, [DEFAULT_STATE_ID, normalizedPayload, storedPayload]);
+          : await writeSnapshot(client, snapshotEntries(normalizedState));
         if (normalizedResult.rowCount !== 1) {
           writeConflict = true;
           const error = new Error("Stored state changed in another writer; reload and reconcile before retrying");
@@ -65,10 +71,9 @@ async function initPgState() {
         `INSERT INTO ${qualifiedTable("app_state")} (state_id, state_json, updated_at) VALUES (${sqlLiteral(DEFAULT_STATE_ID)}, ${sqlLiteral(JSON.stringify(seed))}, NOW())`
       );
     } else {
-      await client.query(
-        `INSERT INTO ${qualifiedTable("app_state")} (state_id, state_json, updated_at) VALUES ($1, $2::jsonb, NOW())`,
-        [DEFAULT_STATE_ID, JSON.stringify(seed)]
-      );
+      expectedVersion = null;
+      expectedEntries = null;
+      await writeSnapshot(client, snapshotEntries(seed));
     }
     initialized = true;
     expectedPayload = JSON.stringify(seed);
@@ -80,21 +85,23 @@ async function initPgState() {
 }
 
 async function savePgState(state) {
-  const payload = JSON.stringify(state);
+  // Capture now, not when the queued write starts: payment intent and its
+  // provider result must remain separate, ordered durable snapshots.
+  const payload = USE_LITERAL_SQL ? JSON.stringify(state) : null;
+  const entries = USE_LITERAL_SQL ? null : snapshotEntries(state);
   // Each caller observes its own failure; the next attempt must still execute.
   saveChain = saveChain.catch(() => {}).then(async () => {
     let client;
     try {
+      if (writeConflict) throw conflictError();
       client = await getPool().connect();
       let result;
-      if (expectedPayload === null) {
-        result = USE_LITERAL_SQL
-          ? await client.query(`INSERT INTO ${qualifiedTable("app_state")} (state_id, state_json, updated_at) VALUES (${sqlLiteral(DEFAULT_STATE_ID)}, ${sqlLiteral(payload)}, NOW()) ON CONFLICT (state_id) DO NOTHING`)
-          : await client.query(`INSERT INTO ${qualifiedTable("app_state")} (state_id, state_json, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (state_id) DO NOTHING`, [DEFAULT_STATE_ID, payload]);
+      if (!USE_LITERAL_SQL) {
+        result = await writeSnapshot(client, entries);
+      } else if (expectedPayload === null) {
+        result = await client.query(`INSERT INTO ${qualifiedTable("app_state")} (state_id, state_json, updated_at) VALUES (${sqlLiteral(DEFAULT_STATE_ID)}, ${sqlLiteral(payload)}, NOW()) ON CONFLICT (state_id) DO NOTHING`);
       } else {
-        result = USE_LITERAL_SQL
-          ? await client.query(`UPDATE ${qualifiedTable("app_state")} SET state_json = ${sqlLiteral(payload)}, updated_at = NOW() WHERE state_id = ${sqlLiteral(DEFAULT_STATE_ID)} AND state_json = ${sqlLiteral(expectedPayload)}`)
-          : await client.query(`UPDATE ${qualifiedTable("app_state")} SET state_json = $2::jsonb, updated_at = NOW() WHERE state_id = $1 AND state_json = $3::jsonb`, [DEFAULT_STATE_ID, payload, expectedPayload]);
+        result = await client.query(`UPDATE ${qualifiedTable("app_state")} SET state_json = ${sqlLiteral(payload)}, updated_at = NOW() WHERE state_id = ${sqlLiteral(DEFAULT_STATE_ID)} AND state_json = ${sqlLiteral(expectedPayload)}`);
       }
       if (result.rowCount !== 1) {
         writeConflict = true;
@@ -114,6 +121,53 @@ async function savePgState(state) {
   return saveChain;
 }
 
+function conflictError() {
+  writeConflict = true;
+  const error = new Error("Stored state changed in another writer; reload and reconcile before retrying");
+  error.code = "STATE_WRITE_CONFLICT";
+  return error;
+}
+
+function rowVersion(result) {
+  const version = result.rows?.[0]?.row_version;
+  if (result.rowCount !== 1 || typeof version !== "string" || !/^\d+$/.test(version)) throw conflictError();
+  return version;
+}
+
+function snapshotEntries(state) {
+  if (!state || typeof state !== "object" || Array.isArray(state)) throw new TypeError("State must be an object");
+  const entries = new Map();
+  for (const key of Object.keys(state)) {
+    const value = JSON.stringify(state[key]);
+    if (value !== undefined) entries.set(key, value);
+  }
+  return entries;
+}
+
+function entriesJson(entries) {
+  return `{${Array.from(entries, ([key, value]) => `${JSON.stringify(key)}:${value}`).join(",")}}`;
+}
+
+async function writeSnapshot(client, entries) {
+  let result;
+  if (expectedEntries === null) {
+    result = await client.query(`INSERT INTO ${qualifiedTable("app_state")} (state_id, state_json, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (state_id) DO NOTHING RETURNING xmin::text AS row_version`, [DEFAULT_STATE_ID, entriesJson(entries)]);
+  } else {
+    const changed = new Map(Array.from(entries).filter(([key, value]) => expectedEntries.get(key) !== value));
+    const removed = Array.from(expectedEntries.keys()).filter(key => !entries.has(key));
+    if (!changed.size && !removed.length) {
+      // Even a no-op must detect a competing writer before acknowledging it.
+      result = await client.query(`SELECT xmin::text AS row_version FROM ${qualifiedTable("app_state")} WHERE state_id = $1 AND xmin::text = $2`, [DEFAULT_STATE_ID, expectedVersion]);
+    } else {
+      result = await client.query(`UPDATE ${qualifiedTable("app_state")} SET state_json = (state_json - $3::text[]) || $2::jsonb, updated_at = NOW() WHERE state_id = $1 AND xmin::text = $4 RETURNING xmin::text AS row_version`, [DEFAULT_STATE_ID, entriesJson(changed), removed, expectedVersion]);
+    }
+  }
+  const version = rowVersion(result);
+  expectedVersion = version;
+  expectedEntries = entries;
+  return result;
+}
+
 async function flushPgState() {
   await saveChain;
 }
@@ -127,6 +181,8 @@ async function closePgPool() {
   pool = null;
   initialized = false;
   expectedPayload = null;
+  expectedEntries = null;
+  expectedVersion = null;
 }
 
 function isPgReady() {

@@ -29,7 +29,7 @@ function createPaymentNo() {
   return `PAY${Date.now()}${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
 }
 
-function createGoodsPayment(state, orderId, input = {}) {
+function createGoodsPayment(state, orderId, input = {}, { persist = saveState } = {}) {
   if (!isolatedNonProduction() && String(input.channel || "mock_pay").startsWith("mock")) return { ok: false, status: 400, error: "Mock payment is disabled outside an isolated test environment" };
   const order = orderRepository.findById(state, orderId);
   if (!order) return { ok: false, status: 404, error: "订单不存在" };
@@ -65,7 +65,7 @@ function createGoodsPayment(state, orderId, input = {}) {
     updatedAt: now
   };
   ledgerRepository.addPaymentEntry(state, payment);
-  saveState();
+  persist();
   return { ok: true, payment };
 }
 
@@ -225,12 +225,17 @@ async function queryLfwinPayment(state, payNo, client = createLfwinClient()) {
     });
     if (response.mch_orderid && response.mch_orderid !== payment.payNo) return { ok: false, status: 400, error: "Payment order identity mismatch" };
     if (payment.metadata.lfwin.providerOrderNo && response.orderid && response.orderid !== payment.metadata.lfwin.providerOrderNo) return { ok: false, status: 400, error: "Payment order identity mismatch" };
+    const metadataChanged = response.orderid && (payment.metadata.lfwin.providerOrderNo !== response.orderid || payment.metadata.lfwin.submissionState !== 'submitted');
     if (response.orderid) {
       payment.metadata.lfwin.providerOrderNo = response.orderid;
       payment.metadata.lfwin.submissionState = "submitted";
-      await saveState();
     }
-    if (String(response.paystatus) === "1") return applyLfwinPaymentNotification(state, response, client);
+    if (String(response.paystatus) === "1") {
+      const result = applyLfwinPaymentNotification(state, response, client, { persist: () => {} });
+      await saveState();
+      return result;
+    }
+    if (metadataChanged) await saveState();
     return { ok: true, payment, provider: publicPaymentProvider(response) };
   } catch (error) {
     recordProviderFailure(state, payment, "payment_query_failed", error);
@@ -256,7 +261,7 @@ async function closeLfwinPayment(state, payNo, client = createLfwinClient()) {
   }
 }
 
-function applyLfwinPaymentNotification(state, payload, client = createLfwinClient()) {
+function applyLfwinPaymentNotification(state, payload, client = createLfwinClient(), { persist = saveState } = {}) {
   if (!client.verifyNotification(payload)) return { ok: false, status: 400, error: "Invalid LFWin signature" };
   const merchantNo = typeof payload.mch_orderid === "string" && payload.mch_orderid.trim() ? payload.mch_orderid : null;
   const providerNo = typeof payload.orderid === "string" && payload.orderid.trim() ? payload.orderid : null;
@@ -269,7 +274,7 @@ function applyLfwinPaymentNotification(state, payload, client = createLfwinClien
       if (!wechatOrders.capturePaymentIdentity(state, payment, payload)) return { ok: false, status: 400, error: "WeChat transaction identity mismatch" };
       const order = state.orders.find(row => row.id === payment.orderId);
       if (order) wechatOrders.enqueue(state, order);
-      saveState();
+      persist();
     }
     return { ok: true, payment, result: getPaymentResult(state, payment), idempotent: true };
   }
@@ -298,7 +303,7 @@ function applyLfwinPaymentNotification(state, payload, client = createLfwinClien
     }
   };
   if (result.order) wechatOrders.enqueue(state, result.order);
-  saveState();
+  persist();
   return { ok: true, payment, result };
 }
 

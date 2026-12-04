@@ -30,12 +30,12 @@ function listUserOrders(state, userId, query = {}) {
 async function submitOrder(state, userId, payload, dependencies = {}) {
   // Recover an existing order even when membership or the provider is now
   // unavailable. Payment has its own fresh gate; retries never deduct twice.
-  if (payload?.idempotencyKey && state.orders.some(order => order.userId === userId && order.idempotencyKey === payload.idempotencyKey)) return createOrder(state, userId, payload);
+  if (payload?.idempotencyKey && state.orders.some(order => order.userId === userId && order.idempotencyKey === payload.idempotencyKey)) return createOrder(state, userId, payload, dependencies);
   const check = assertCanCreateOrder(state, state.users.find(user => user.id === userId), payload);
   if (!check.ok) return check;
   const eligible = await timing.measure('purchase.eligibility', () => checkPurchaseEligibility(state, userId, { ...dependencies, membershipRequired: check.paymentMode !== "pure_points" && !check.giftPurchase }));
   if (!eligible.ok) return eligible;
-  return createOrder(state, userId, payload);
+  return createOrder(state, userId, payload, dependencies);
 }
 
 function membershipRequired(state, order) {
@@ -57,7 +57,7 @@ async function checkOrderPayment(state, orderId, dependencies) {
 async function createOrderPayment(state, orderId, input = {}, dependencies = {}) {
   const eligible = await checkOrderPayment(state, orderId, dependencies);
   if (!eligible.ok) return eligible;
-  return paymentService.createGoodsPayment(state, orderId, input);
+  return paymentService.createGoodsPayment(state, orderId, input, dependencies);
 }
 
 async function submitPayment(state, orderId, input = {}, dependencies = {}) {
@@ -104,8 +104,8 @@ async function closeLfwinPayment(state, payNo) {
   return paymentService.closeLfwinPayment(state, payNo);
 }
 
-function handleLfwinPaymentNotification(state, payload) {
-  return paymentService.applyLfwinPaymentNotification(state, payload);
+function handleLfwinPaymentNotification(state, payload, dependencies = {}) {
+  return paymentService.applyLfwinPaymentNotification(state, payload, undefined, dependencies);
 }
 
 function handleLfwinRefundNotification(state, payload) {

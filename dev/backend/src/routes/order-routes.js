@@ -56,7 +56,7 @@ async function handleOrderRoutes(ctx) {
   }
 
   if (req.method === "POST" && url.pathname === "/api/payment-providers/lfwin/notify") {
-    const result = orderService.handleLfwinPaymentNotification(state, await readBody(req));
+    const result = orderService.handleLfwinPaymentNotification(state, await readBody(req), { persist: () => {} });
     if (result.ok && result.payment) paymentTiming.bind({ orderId: result.payment.orderId, payNo: result.payment.payNo });
     if (result.ok) await saveState();
     return send(ctx.res, result.ok ? 200 : result.status || 400, result.ok ? "success" : "fail", { "Content-Type": "text/plain; charset=utf-8" });
@@ -64,7 +64,7 @@ async function handleOrderRoutes(ctx) {
 
   if (req.method === "POST" && url.pathname === "/api/orders") {
     const body = await readBody(req);
-    const result = await orderService.submitOrder(state, user.id, body);
+    const result = await orderService.submitOrder(state, user.id, body, { persist: () => {} });
     if (result.ok) paymentTiming.bind({ orderId: result.order.id });
     if (result.ok && body.shippingSubscription) require('../services/shipping-notification-service').register(state, user.id, result.order.id, body.shippingSubscription);
     if (result.ok) await saveState();
@@ -81,7 +81,7 @@ async function handleOrderRoutes(ctx) {
 
   const paymentMatch = url.pathname.match(/^\/api\/orders\/([^/]+)\/payments$/);
   if (req.method === "POST" && paymentMatch) {
-    const result = await orderService.createOrderPayment(state, paymentMatch[1], await readBody(req));
+    const result = await orderService.createOrderPayment(state, paymentMatch[1], await readBody(req), { persist: () => {} });
     if (result.ok) paymentTiming.bind({ orderId: result.payment.orderId, payNo: result.payment.payNo });
     if (result.ok) await saveState();
     return send(ctx.res, result.ok ? 201 : result.status || 400, result.ok ? result.payment : { error: result.error });
@@ -95,7 +95,6 @@ async function handleOrderRoutes(ctx) {
     const body = await readBody(req);
     if (body.method === "wechat_mini" && (!user.wechatOpenid || !process.env.WECHAT_APPID)) return send(ctx.res, 400, { error: "请使用微信登录，且服务端需配置小程序 AppID" });
     const result = await orderService.initiateLfwinPayment(state, lfwinInitiateMatch[1], { ...body, appId: body.method === "wechat_mini" ? process.env.WECHAT_APPID : body.appId, openId: body.method === "wechat_mini" ? user.wechatOpenid : body.openId });
-    if (result.ok) await saveState();
     return send(ctx.res, result.ok ? 200 : result.status || 400, result.ok ? { payment: result.payment, provider: result.provider } : { error: result.error });
   }
 
@@ -105,7 +104,6 @@ async function handleOrderRoutes(ctx) {
     if (!payment || payment.userId !== user.id) return send(ctx.res, 404, { error: "Payment not found" });
     paymentTiming.bind({ orderId: payment.orderId, payNo: payment.payNo });
     const result = await orderService.queryLfwinPayment(state, lfwinQueryMatch[1]);
-    if (result.ok) await saveState();
     return send(ctx.res, result.ok ? 200 : result.status || 400, result.ok ? result : { error: result.error });
   }
 

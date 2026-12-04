@@ -152,7 +152,7 @@ function assertCanCreateOrder(state, user, payload) {
   return { ok: true, items, giftPurchase, membershipGiftDays, cashAmount: roundMoney(cashAmount), pointAmount, paymentMode, fulfillmentType, deliveryFee, addressId: savedAddress?.id || null };
 }
 
-function createOrder(state, userId, payload) {
+function createOrder(state, userId, payload, { persist = saveState } = {}) {
   if (payload?.idempotencyKey) {
     const existing = state.orders.find(order => order.userId === userId && order.idempotencyKey === payload.idempotencyKey);
     if (existing) {
@@ -246,7 +246,7 @@ function createOrder(state, userId, payload) {
     toFulfillmentStatus: order.fulfillmentStatus,
     reason: "用户提交订单"
   });
-  saveState();
+  persist();
   return { ok: true, order };
 }
 

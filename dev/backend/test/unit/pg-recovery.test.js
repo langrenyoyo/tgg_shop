@@ -12,7 +12,7 @@ test("PG write rejects on outage and later snapshots persist after recovery", as
   let released = 0;
   class Pool {
     async connect() { if (failConnect) throw new Error("pool unavailable"); return {
-      async query(sql, params) { if (fail) throw new Error("connection lost"); written.push(JSON.parse(params[1])); return { rowCount: 1 }; },
+      async query(sql, params) { if (fail) throw new Error("connection lost"); written.push(JSON.parse(params[1])); return { rowCount: 1, rows: [{ row_version: String(written.length) }] }; },
       release() { released++; }
     }; }
   }
