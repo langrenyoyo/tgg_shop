@@ -9,6 +9,13 @@ const refundService = require("../services/refund-service");
 async function handleAdminRoutes(ctx) {
   const { req, url, state, send } = ctx;
   if (!url.pathname.startsWith("/api/admin/")) return false;
+  if (url.pathname === '/api/admin/payment-timings') {
+    const check = adminService.requirePermission(req, state, 'ledger:read');
+    if (!check.ok) return send(ctx.res, check.status, { error: check.error });
+    if (req.method !== 'GET') return send(ctx.res, 405, { error: '不支持的操作' });
+    const result = await require('../services/payment-timing').query(Object.fromEntries(url.searchParams));
+    return send(ctx.res, 200, result, { 'Cache-Control': 'no-store' });
+  }
   if (url.pathname === '/api/admin/coin-signin/ad-events') {
     const check = adminService.requirePermission(req, state, 'config:read');
     if (!check.ok) return send(ctx.res, check.status, { error: check.error });

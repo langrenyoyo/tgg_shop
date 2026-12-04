@@ -18,6 +18,7 @@ const { handleProductImportRoutes } = require("./product-import-routes");
 const { handleWechatOrderRoutes } = require("./wechat-order-routes");
 const rateLimit = require("../http/rate-limit");
 const checkRateLimit = rateLimit.checkRateLimit || (() => ({ ok: true }));
+const paymentTiming = require('../services/payment-timing');
 
 const routeHandlers = [
   handleAuthRoutes,
@@ -37,12 +38,15 @@ const routeHandlers = [
 ];
 
 async function routeApi(req, res, url) {
-  let response;
-  await withPersistence(() => dispatchApi(req, res, url, (...args) => {
-    response = args;
-    return true;
-  }));
-  return response ? send(...response) : false;
+  return paymentTiming.run(req, res, url, async () => {
+    let response;
+    await withPersistence(() => dispatchApi(req, res, url, (...args) => {
+      response = args;
+      paymentTiming.recordStatus(args[1]);
+      return true;
+    }));
+    return response ? send(...response) : false;
+  });
 }
 
 async function dispatchApi(req, res, url, send) {

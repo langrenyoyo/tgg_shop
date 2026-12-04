@@ -24,6 +24,7 @@ test("JSON save rejects a failed write and persists subsequent retries", async (
       };
       if (name === "path") return path;
       if (name === "./persistence-scope") return require("../../src/data/persistence-scope");
+      if (name === '../services/payment-timing') return require('../../src/services/payment-timing');
       if (name === "./seed") return { createSeed: () => ({ users: [], revision: 0 }) };
       if (name === "./state-normalizer") return { normalizeState: state => state };
       return {};

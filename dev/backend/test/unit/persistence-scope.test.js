@@ -27,6 +27,7 @@ test("API buffers success responses until legacy saves settle and isolates concu
   const context = { module: { exports: {} }, require(name) {
     if (name === "../data/store") return { getState: () => ({}) };
     if (name === "../data/persistence-scope") return { withPersistence };
+    if (name === '../services/payment-timing') return require('../../src/services/payment-timing');
     if (name === "../domain/auth") return { resolveUser: () => ({ ok: true, user: { id: "alice" } }) };
     if (name === "../http/http-utils") return { send: (res, status, body) => { output.push({ res, status, body }); return true; } };
     if (name === "./auth-routes") return { handleAuthRoutes: ctx => {

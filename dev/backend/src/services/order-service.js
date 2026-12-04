@@ -7,6 +7,7 @@ const paymentService = require("./payment-service");
 const { mockOperationsEnabled } = require("../config/runtime-safety");
 const refundService = require("./refund-service");
 const { publicUser } = require("../http/http-utils");
+const timing = require('./payment-timing');
 
 function subscribeMember(state, user, input = {}) {
   const paymentResult = paymentService.createMemberPayment(state, user, input);
@@ -32,7 +33,7 @@ async function submitOrder(state, userId, payload, dependencies = {}) {
   if (payload?.idempotencyKey && state.orders.some(order => order.userId === userId && order.idempotencyKey === payload.idempotencyKey)) return createOrder(state, userId, payload);
   const check = assertCanCreateOrder(state, state.users.find(user => user.id === userId), payload);
   if (!check.ok) return check;
-  const eligible = await checkPurchaseEligibility(state, userId, { ...dependencies, membershipRequired: check.paymentMode !== "pure_points" && !check.giftPurchase });
+  const eligible = await timing.measure('purchase.eligibility', () => checkPurchaseEligibility(state, userId, { ...dependencies, membershipRequired: check.paymentMode !== "pure_points" && !check.giftPurchase }));
   if (!eligible.ok) return eligible;
   return createOrder(state, userId, payload);
 }
@@ -49,7 +50,8 @@ async function checkOrderPayment(state, orderId, dependencies) {
   const order = orderRepository.findById(state, orderId);
   if (!order) return { ok: false, status: 404, error: "订单不存在" };
   if (order.status !== "pending_payment") return { ok: true };
-  return checkPurchaseEligibility(state, order.userId, { ...dependencies, membershipRequired: membershipRequired(state, order) });
+  timing.bind({ orderId: order.id });
+  return timing.measure('purchase.eligibility', () => checkPurchaseEligibility(state, order.userId, { ...dependencies, membershipRequired: membershipRequired(state, order) }));
 }
 
 async function createOrderPayment(state, orderId, input = {}, dependencies = {}) {
@@ -86,6 +88,7 @@ function listUserPayments(state, userId) {
 
 async function initiateLfwinPayment(state, payNo, input, dependencies = {}) {
   const payment = state.paymentLedger.find(item => item.payNo === payNo || item.id === payNo);
+  if (payment) timing.bind({ orderId: payment.orderId, payNo: payment.payNo });
   if (payment?.orderId && payment.status === "pending") {
     const eligible = await checkOrderPayment(state, payment.orderId, dependencies);
     if (!eligible.ok) return eligible;

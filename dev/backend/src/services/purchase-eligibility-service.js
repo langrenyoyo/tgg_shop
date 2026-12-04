@@ -2,6 +2,7 @@ const { isMember } = require("../domain/rules");
 const { expiryDate } = require("../domain/pospal-membership");
 const { verifiedPhone } = require("./phone-binding-service");
 const { createPospalClient, isConfigured } = require("../integrations/pospal/pospal-client");
+const timing = require('./payment-timing');
 
 // Read-only purchase gate: a cached sync receipt cannot prove the current phone
 // and entitlement still match the store. Never create a card during checkout.
@@ -38,7 +39,7 @@ async function checkPurchaseEligibility(state, userId, { membershipRequired = tr
   if (!before.ok || !membershipRequired) return before;
   let response;
   try {
-    response = await client.queryCustomers({ number: before.number, lastId: 0, limit: 100, needCustomerExt: true });
+    response = await timing.measure('pospal.customer_lookup', () => client.queryCustomers({ number: before.number, lastId: 0, limit: 100, needCustomerExt: true }));
   } catch (error) {
     return fail(503, Number(error.errorCode) === 4021
       ? "银豹服务额度不足，暂时无法核验会员手机号，请联系管理员处理后重试"

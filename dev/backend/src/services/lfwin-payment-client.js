@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const timing = require('./payment-timing');
 
 const DEFAULT_BASE_URL = "https://api2uat.lfwin.com";
 const SUCCESS_STATUS = "10000";
@@ -134,21 +135,23 @@ async function queryRefund(config, request, input = {}) {
 
 async function call(config, request, path, payload, options = {}) {
   ensureConfigured(config);
-  const signed = signPayload(config, payload);
-  const response = await request(`${config.baseUrl}${path}`, signed, config.timeoutMs);
-  // LFWin v4 documents an unsigned 4001 as a processing acknowledgement.
-  // This is only a hint to query again, never evidence for settling a refund.
-  if (options.refundProcessing && String(response?.status) === "4001") {
-    if (response.sign && !verifyPayload(config, response)) throw new Error("LFWin response signature verification failed");
-    return { status: "4001", orderid: response.orderid, mch_refund_no: response.mch_refund_no, refund_no: response.refund_no };
-  }
-  if (!response || String(response.status) !== SUCCESS_STATUS) {
-    const error = new Error(response?.message || "LFWin request failed");
-    error.providerResponse = response;
-    throw error;
-  }
-  if (!response.sign || !verifyPayload(config, response)) throw new Error("LFWin response signature verification failed");
-  return response;
+  const signed = timing.measureSync('lfwin.sign', () => signPayload(config, payload), { path });
+  const response = await timing.measure('lfwin.request', () => request(`${config.baseUrl}${path}`, signed, config.timeoutMs), { path });
+  return timing.measureSync('lfwin.validate', () => {
+    // LFWin v4 documents an unsigned 4001 as a processing acknowledgement.
+    // This is only a hint to query again, never evidence for settling a refund.
+    if (options.refundProcessing && String(response?.status) === "4001") {
+      if (response.sign && !verifyPayload(config, response)) throw new Error("LFWin response signature verification failed");
+      return { status: "4001", orderid: response.orderid, mch_refund_no: response.mch_refund_no, refund_no: response.refund_no };
+    }
+    if (!response || String(response.status) !== SUCCESS_STATUS) {
+      const error = new Error(response?.message || "LFWin request failed");
+      error.providerResponse = response;
+      throw error;
+    }
+    if (!response.sign || !verifyPayload(config, response)) throw new Error("LFWin response signature verification failed");
+    return response;
+  }, { path });
 }
 
 function signPayload(config, payload) {

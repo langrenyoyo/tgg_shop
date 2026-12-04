@@ -21,6 +21,24 @@ tags:
   - name: POSPAL
   - name: Testing
 paths:
+  /api/admin/payment-timings:
+    get:
+      tags: [Admin]
+      summary: Read bounded payment request and stage timings
+      description: Requires ledger read permission. Server traces include Pospal lookups, full state saves (including serialization and queue wait), and LFWin request/signature stages. Does not include phone-to-server latency or the native WeChat payment dialog. No raw request bodies, provider errors or credentials are logged. Response headers of traced payment operations include X-Payment-Trace-Id.
+      security: [{ AdminBearerAuth: [] }]
+      parameters:
+        - { in: query, name: traceId, schema: { type: string } }
+        - { in: query, name: orderId, schema: { type: string } }
+        - { in: query, name: payNo, schema: { type: string } }
+        - { in: query, name: operation, schema: { type: string, enum: [order.create, payment.create, payment.initiate, payment.query, payment.close, payment.notify] } }
+        - { in: query, name: date, schema: { type: string, format: date }, description: Date in Asia/Shanghai }
+        - { in: query, name: minMs, schema: { type: number, minimum: 0 }, description: Minimum total request duration in milliseconds }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200": { description: Read-only rows with traceId, operation, HTTP status, totalMs, component counts and non-overlapping elapsedMs, plus individual stages with offsets and durations; matched and limit refer to bounded rotating logs }
+        "401": { description: Admin login required }
+        "403": { description: Ledger read permission required }
   /api/coin-signin/ad-events:
     post:
       tags: [Growth]

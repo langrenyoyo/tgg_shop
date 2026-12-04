@@ -2,6 +2,7 @@ const fs = require("fs");
 const crypto = require("node:crypto");
 const path = require("path");
 const { trackSave } = require("./persistence-scope");
+const paymentTiming = require('../services/payment-timing');
 const { createSeed } = require("./seed");
 const { normalizeState } = require("./state-normalizer");
 const { loadSQLiteState, saveSQLiteState } = require("./sqlite-store");
@@ -68,7 +69,7 @@ function whenReady() {
 }
 
 function saveState() {
-  return trackSave(persistState());
+  return trackSave(paymentTiming.measure('database.save', () => persistState(), { driver: process.env.TGG_STORE_MODE === 'memory' ? 'memory' : STORE_DRIVER }));
 }
 
 async function persistState() {
