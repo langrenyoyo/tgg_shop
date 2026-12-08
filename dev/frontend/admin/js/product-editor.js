@@ -4,7 +4,7 @@ export function productEditor(product, { escapeHtml: e, can }) {
   const editable = can("product:write") && (!pure || can("points_product:write")) && product.status !== "on";
   const field = (label, name, value = "", type = "text", attributes = "") => `<label>${label}<input name="${name}" type="${type}" value="${e(value ?? "")}" ${attributes}></label>`;
   return `<section class="panel product-editor" id="product-editor"><div class="panel-head"><h2>${existing ? "编辑商品" : "新增商品"}</h2>${existing ? '<button class="action muted-action" type="button" data-product-edit-cancel>取消编辑</button>' : ""}</div>
-    <p class="muted-text">填写资料 → 保存草稿或预览 → 校验上架。已上架商品须先下架后修改资料；库存可单独调整。</p>
+    <p class="muted-text">填写资料 → 保存草稿或预览 → 校验上架。已上架商品须先下架后修改资料；库存和限购可在列表中单独调整。</p>
     ${product.status === "on" && can("product:write") && (!pure || can("points_product:write")) ? `<div class="note" role="status">该商品正在销售，当前资料只读。下架后即可修改价格及商品资料。<button type="button" class="action" data-product-action="${e(product.id)}" data-status="off">下架并开始编辑</button></div>` : ""}
     <form class="admin-form" data-product-create-form data-product-id="${e(product.id || "")}" data-revision="${product.revision || 0}"><fieldset class="editor-fields" ${editable ? "" : "disabled"}>
       <div class="editor-grid">${field("商品名称", "name", product.name, "text", 'required maxlength="120"')}
@@ -12,6 +12,7 @@ export function productEditor(product, { escapeHtml: e, can }) {
         ${field("商品分类", "category", product.category, "text", 'list="product-categories" maxlength="40"')}
         ${field("每件赠送会员天数（专区默认 30 天）", "membershipGiftDays", product.membershipGiftDays || 0, "number", 'min="0" max="365" step="1"')}
         ${field("规格 / 单位", "unit", product.unit, "text", 'placeholder="例如：500g / 盒" maxlength="40"')}
+        ${field("每人累计限购（件，0 表示不限购）", "purchaseLimit", product.purchaseLimit ?? 0, "number", 'min="0" max="100000000" step="1" required')}
         ${field("会员价 / 专区活动价（元，实际结算价）", "cashPrice", product.cashPrice ?? 0, "number", `min="0" max="100000000" step="0.01" ${pure ? "disabled" : ""}`)}
         ${field("会员价展示文字（可选，不参与结算）", "cashPriceText", product.cashPriceText || "", "text", `maxlength="120" placeholder="留空显示数字会员价" ${pure ? "disabled" : ""}`)}
         ${field("零售价（仅展示，支持文字）", "regularPrice", typeof product.regularPrice === "number" ? `¥${product.regularPrice}` : product.regularPrice ?? "", "text", `maxlength="120" placeholder="例如：11.7元/500g" ${pure ? "disabled" : ""}`)}
@@ -52,5 +53,6 @@ export function productPreview(product, e) {
     ${product.supportsPoints || product.purePointsOnly ? `<p>积分价 ${e(product.pointsPriceText || `${product.pointsPrice || 0} 积分`)} · 实际扣减 ${Number(product.pointsPrice || 0)} 积分/件</p>` : ""}
     ${!product.purePointsOnly ? `<p>零售价 ${e(typeof product.regularPrice === "string" ? product.regularPrice : product.regularPrice > 0 ? `¥${product.regularPrice}` : "待设置")}（仅展示）</p>` : ""}
     <p>${product.membershipGiftDays > 0 ? `非会员可购买 · 每件赠送 ${product.membershipGiftDays} 天会员` : product.purePointsOnly ? "无需会员 · 不支持现金补差" : "下单需要月会员"} · 库存 ${product.stock || 0}</p>
+    <p>${product.purchaseLimit > 0 ? `每人累计限购 ${Number(product.purchaseLimit)} 件` : "不限购"}</p>
     <p class="product-description">${e(product.description || "暂无商品介绍")}</p><p class="muted-text">预览不会保存或上架商品。</p></dialog>`;
 }

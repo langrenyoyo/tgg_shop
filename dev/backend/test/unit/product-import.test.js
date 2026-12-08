@@ -193,7 +193,7 @@ test("import metadata, draft contents and receipt survive SQLite reload; replay 
 test("name and category upsert preserves identity, image and settings, clears optional template data, and records stock delta once", async () => {
   const state = createSeed();
   const existing = state.products[0];
-  Object.assign(existing, { name: row().name, category: row().category, barcode: row().barcode, image: "/assets/apple.png", stock: 15, status: "on", locationCode: "A-1" });
+  Object.assign(existing, { name: row().name, category: row().category, barcode: row().barcode, image: "/assets/apple.png", stock: 15, status: "on", locationCode: "A-1", purchaseLimit: 2 });
   const before = structuredClone(existing), count = state.products.length;
   const report = preview(state, [row({ stock: 4, wholesalePrice: "", brand: "" }), row({ name: "新增商品", barcode: "new" })]);
   assert.equal(report.valid, true); assert.equal(report.updateCount, 1); assert.equal(report.createCount, 1);
@@ -201,6 +201,7 @@ test("name and category upsert preserves identity, image and settings, clears op
   assert.equal(state.products.length, count + 1);
   assert.equal(result.batch.productIds[0], existing.id); assert.equal(result.batch.updatedCount, 1);
   assert.equal(existing.image, before.image); assert.equal(existing.locationCode, "A-1");
+  assert.equal(existing.purchaseLimit, 2, "template import preserves the separately configured quota");
   assert.equal(existing.supportsPoints, before.supportsPoints); assert.equal(existing.status, "off");
   assert.equal(existing.stock, 4); assert.equal(existing.revision, (before.revision || 0) + 1);
   const entry = state.inventoryLedger.find(e => e.batchNo === report.previewId && e.productId === existing.id);

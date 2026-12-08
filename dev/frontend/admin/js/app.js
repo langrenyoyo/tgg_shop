@@ -496,6 +496,23 @@ document.body.addEventListener("click", (event) => {
     document.getElementById("product-editor")?.scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
+  const limitButton = event.target.closest("[data-product-limit]");
+  if (limitButton) {
+    const product = state.products.find(item => item.id === limitButton.dataset.productLimit);
+    if (!product) return;
+    const raw = window.prompt(`设置 ${product.name} 的每人累计限购数量（0 表示不限购）。已购及待付款订单占用额度；取消、关闭及退款成功的数量不计入：`, String(product.purchaseLimit ?? 0));
+    if (raw === null) return;
+    const purchaseLimit = Number(raw);
+    if (!/^\d+$/.test(raw.trim()) || !Number.isSafeInteger(purchaseLimit) || purchaseLimit < 0 || purchaseLimit > 100000000) return window.alert("限购数量须为 0 至 100000000 的整数，0 表示不限购");
+    if (purchaseLimit === (product.purchaseLimit ?? 0)) return;
+    const confirmation = requestSensitiveReason("确认设置商品限购", `${product.name}：${purchaseLimit ? `每人累计限购 ${purchaseLimit} 件` : "不限购"}。保存后对新订单生效，历史有效订单计入已购数量。`, "调整商品限购数量");
+    if (!confirmation.ok) return;
+    limitButton.disabled = true;
+    api(`/api/admin/products/${encodeURIComponent(product.id)}`, { method: "PATCH", body: JSON.stringify({ purchaseLimit, expectedRevision: product.revision || 0, reason: confirmation.reason }) })
+      .then(() => { state.productMessage = "限购设置已保存，已记录操作日志"; return loadDashboard(); })
+      .catch(error => window.alert(error.message)).finally(() => { limitButton.disabled = false; });
+    return;
+  }
   const stockButton = event.target.closest("[data-product-stock]");
   if (stockButton) {
     const product = state.products.find(item => item.id === stockButton.dataset.productStock);
@@ -1242,6 +1259,7 @@ function readProductForm(form) {
   return {
     name: String(fields.get("name") || ""), category: String(fields.get("category") || ""), unit: String(fields.get("unit") || ""),
     membershipGiftDays: Number(fields.get("membershipGiftDays") || 0),
+    purchaseLimit: Number(fields.get("purchaseLimit") || 0),
     description: String(fields.get("description") || ""), image: String(fields.get("image") || ""), tag: String(fields.get("tag") || ""),
     barcode: String(fields.get("barcode") || ""), locationCode: String(fields.get("locationCode") || ""), backupLocation: String(fields.get("backupLocation") || ""),
     storageType: String(fields.get("storageType") || "ambient"), pickSequence: Number(fields.get("pickSequence") || 0),

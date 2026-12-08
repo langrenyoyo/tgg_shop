@@ -92,6 +92,8 @@ function assertCanCreateOrder(state, user, payload) {
     if (seenProducts.has(item.productId)) return { ok: false, error: "同一商品请合并数量后提交" };
     seenProducts.add(item.productId);
     if (!product) return { ok: false, error: `商品不存在: ${item.productId}` };
+    const quota = require('./product-purchase-limit').checkPurchaseLimit(state, user.id, product, quantity);
+    if (!quota.ok) return quota;
     if (product.purePointsOnly && paymentMode !== "pure_points") return { ok: false, error: "纯积分商品不支持现金或现金补差" };
     if (product.stock < quantity) return { ok: false, error: `${product.name} 库存不足` };
 

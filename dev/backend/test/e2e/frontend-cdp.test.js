@@ -952,6 +952,36 @@ test("product document import reports bad fields, imports drafts and exports the
   }
 });
 
+test("admin sets listed product purchase limits and the saved quota survives page reload", async t => {
+  const chromePath = findChrome();
+  if (!chromePath) return t.skip("Chrome executable not found; skipping browser E2E");
+  const server = startServer(), userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "tgg-quota-cdp-"));
+  const chrome = spawn(chromePath, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-extensions", "--remote-allow-origins=*", `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${userDataDir}`, "about:blank"], { stdio: "ignore" });
+  let page;
+  try {
+    await waitForJson(`${BASE}/api/health`); await waitForJson(`http://127.0.0.1:${CDP_PORT}/json/version`);
+    page = await CDPPage.create(`${BASE}/admin`);
+    await page.waitForText("管理员登录");
+    await page.fillFormAndSubmit('[data-admin-login]', { username: "super_admin", password: "123456" });
+    await page.waitForExpression(`Boolean(document.querySelector('.dashboard-metrics'))`); await page.click('button[data-view="products"]');
+    await page.waitForText("商品上架与销售设置");
+    await page.click('[data-product-limit="p_apple"]');
+    await page.waitForText("限购设置已保存");
+    await page.waitForExpression(`document.querySelector('[data-product-row="p_apple"]').innerText.includes('每人累计 2 件')`);
+    assert.equal(await page.evaluate(`document.querySelector('[data-product-row="p_apple"]').innerText.includes('上架')`), true);
+    await page.click('[data-product-preview="p_apple"]');
+    await page.waitForText("每人累计限购 2 件"); await page.click('[data-product-preview-close]');
+    await page.click('[data-product-edit="p_apple"]');
+    assert.equal(await page.evaluate(`document.querySelector('#product-editor [name="purchaseLimit"]').value`), '2');
+    await page.goto(`${BASE}/admin`); await page.waitForExpression(`Boolean(document.querySelector('.dashboard-metrics'))`);
+    await page.click('button[data-view="products"]');
+    await page.waitForExpression(`document.querySelector('[data-product-row="p_apple"]').innerText.includes('每人累计 2 件')`);
+    assert.deepEqual(page.runtimeErrors(), []);
+  } finally {
+    page?.close(); await stopProcess(chrome); await stopProcess(server); removeDirBestEffort(userDataDir);
+  }
+});
+
 class CDPPage {
   constructor(ws) {
     this.ws = ws;
@@ -977,7 +1007,7 @@ class CDPPage {
       const message = JSON.parse(event.data);
       if (message.method === "Page.javascriptDialogOpening") {
         page.logs.push(`dialog.${message.params?.type || "unknown"}: ${message.params?.message || ""}`);
-        page.send("Page.handleJavaScriptDialog", { accept: true, promptText: /请输入本次退货数量/.test(message.params?.message || '') ? '1' : "E2E 自动确认" }).catch(() => {});
+        page.send("Page.handleJavaScriptDialog", { accept: true, promptText: /每人累计限购数量/.test(message.params?.message || '') ? '2' : /请输入本次退货数量/.test(message.params?.message || '') ? '1' : "E2E 自动确认" }).catch(() => {});
       }
     });
     await page.goto(url);

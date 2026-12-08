@@ -1421,7 +1421,7 @@ paths:
         "400":
           description: Business rule violation
         "409":
-          description: Idempotency conflict or POSPAL phone, identity or expiry not confirmed
+          description: Idempotency conflict, per-user cumulative product purchase limit exceeded, or POSPAL phone, identity or expiry not confirmed
         "503":
           description: POSPAL verification unavailable, unconfigured or quota exhausted
 
@@ -2809,6 +2809,12 @@ paths:
                   type: string
                 category:
                   type: string
+                purchaseLimit:
+                  type: integer
+                  minimum: 0
+                  maximum: 100000000
+                  default: 0
+                  description: 每位用户累计限购件数，0或历史商品未设置表示不限购。现金、积分及补差订单共用额度，待付款占用；取消、关闭及退款成功的对应数量释放额度。
                 membershipGiftDays:
                   type: integer
                   minimum: 0
@@ -2937,6 +2943,11 @@ paths:
                   type: string
                 category:
                   type: string
+                purchaseLimit:
+                  type: integer
+                  minimum: 0
+                  maximum: 100000000
+                  description: 每位用户累计限购件数，0表示不限购。可对上架商品单独设置，必须同时提交当前expectedRevision和操作原因；历史有效订单计入，仅影响新订单。
                 membershipGiftDays:
                   type: integer
                   minimum: 0

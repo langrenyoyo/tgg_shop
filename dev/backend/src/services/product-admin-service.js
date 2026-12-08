@@ -14,7 +14,11 @@ function imageUrlValid(value) {
 }
 
 function prepareProduct(input, previous = {}) {
-  const product = { name: "", category: "", tag: "", image: "", unit: "", description: "", barcode: "", locationCode: "", backupLocation: "", storageType: "ambient", pickSequence: 0, cashPrice: 0, regularPrice: null, pointsPrice: 0, stock: 0, status: "off", supportsCash: true, supportsPoints: true, purePointsOnly: false, ...previous };
+  const product = { name: "", category: "", tag: "", image: "", unit: "", description: "", barcode: "", locationCode: "", backupLocation: "", storageType: "ambient", pickSequence: 0, purchaseLimit: 0, cashPrice: 0, regularPrice: null, pointsPrice: 0, stock: 0, status: "off", supportsCash: true, supportsPoints: true, purePointsOnly: false, ...previous };
+  if (own(input, "purchaseLimit")) {
+    if (!Number.isSafeInteger(input.purchaseLimit) || input.purchaseLimit < 0 || input.purchaseLimit > 100000000) return fail(400, "限购数量须为 0 至 100000000 的整数，0 表示不限购");
+    product.purchaseLimit = input.purchaseLimit;
+  }
   for (const [key, limit] of Object.entries({ name: 120, category: 40, tag: 80, image: 2000, description: 5000, unit: 40 })) {
     if (!own(input, key)) continue;
     if (typeof input[key] !== "string" || input[key].trim().length > limit) return fail(400, `${key} 字段格式或长度不正确`);
@@ -115,29 +119,32 @@ function updateProduct(state, productId, input, actor, logOperation) {
   const product = state.products.find(item => item.id === productId);
   if (!product || product.deletedAt) return fail(404, "商品不存在或已删除");
   if (own(input, "category") && (state.config?.deletedProductCategories || []).includes(String(input.category || "").trim())) return fail(400, "该分类已删除，请选择其他分类");
-  const changes = [...editable, "status", "purePointsOnly"].filter(key => own(input, key));
+  const changes = [...editable, "status", "purePointsOnly", "purchaseLimit"].filter(key => own(input, key));
+  const limitOnly = changes.length === 1 && changes[0] === "purchaseLimit" && !own(input, "stock");
   const stockChange = own(input, "stock");
   if (!changes.length && !stockChange) return fail(400, "没有可保存的商品变更");
   if (changes.length && !allowed(actor, "product:write")) return fail(403, "缺少商品管理权限");
   if (product.purePointsOnly && changes.length && !allowed(actor, "points_product:write")) return fail(403, "缺少纯积分商品管理权限");
   if (stockChange && !allowed(actor, "stock:write")) return fail(403, "缺少库存管理权限");
   if (!String(input.reason || "").trim()) return fail(400, "请填写操作原因");
+  if (own(input, "purchaseLimit") && !own(input, "expectedRevision")) return fail(409, "请刷新商品后重新设置限购");
   if (own(input, "expectedRevision") && input.expectedRevision !== (product.revision || 0)) return fail(409, "商品资料已更新，请刷新后重新编辑");
   if (stockChange && input.expectedStock !== product.stock) return fail(409, "库存已变化，请刷新后重新核对库存");
   if (product.status === "on" && editable.some(key => own(input, key) && input[key] !== product[key])) return fail(409, "请先下架商品，再修改商品资料或售价");
-  // Sold-out goods may stay listed; stock changes must not fail publication validation.
-  const validationInput = stockChange && !changes.length ? { ...input, status: "off" } : input;
+  // Stock/quota adjustments do not republish goods, including sold-out goods.
+  const skipPublication = (stockChange && !changes.length) || limitOnly;
+  const validationInput = skipPublication ? { ...input, status: "off" } : input;
   const result = prepareProduct(validationInput, product);
   if (!result.ok) return result;
   const next = result.product;
-  if (stockChange && !changes.length) next.status = product.status;
+  if (skipPublication) next.status = product.status;
   const before = structuredClone(product);
   next.revision = (product.revision || 0) + 1;
   next.updatedAt = new Date().toISOString();
   if (next.status === "on" && product.status !== "on") next.publishedAt = next.updatedAt;
   Object.assign(product, next);
   if (product.stock !== before.stock) inventory.addEntry(state, { product, changeType: inventory.inferAdminChangeType(before.stock, product.stock, input.inventoryChangeType), quantityDelta: product.stock - before.stock, stockBefore: before.stock, stockAfter: product.stock, batchNo: input.batchNo, reason: input.reason, actor });
-  logOperation(state, actor, input.status && input.status !== before.status ? `product.${input.status === "on" ? "publish" : "unpublish"}` : "product.update", "product", product.id, { before, after: structuredClone(product), reason: input.reason });
+  logOperation(state, actor, limitOnly ? "product.purchase_limit" : input.status && input.status !== before.status ? `product.${input.status === "on" ? "publish" : "unpublish"}` : "product.update", "product", product.id, { before, after: structuredClone(product), reason: input.reason });
   saveState();
   return { ok: true, product };
 }

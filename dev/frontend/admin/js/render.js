@@ -279,12 +279,13 @@ function products(state) {
     ${gatedAction("product:write", '<button class="action" type="button" data-product-new-gift>新增买商品送会员专区商品</button>')}
     <form class="admin-form product-filter" data-product-filter-form><label>搜索商品<input name="search" value="${escapeAttr(state.productSearch || "")}" placeholder="名称、分类或商品编号"></label><label>状态<select name="status"><option value="">全部</option><option value="on" ${state.productStatus === "on" ? "selected" : ""}>已上架</option><option value="off" ${state.productStatus === "off" ? "selected" : ""}>草稿 / 已下架</option></select></label><button class="action" type="submit">查询</button><button class="action" type="button" data-product-edit-cancel>新增商品</button></form>
     <p class="muted-text">拖动商品行可放到其他商品之前或之后；“调整位置”可直接填写全部商品中的序号。顺序同步到商城。</p>
-    <section class="table-panel product-sort-table">${simpleTable("商品上架与销售设置", ["排序", "商品", "分类", "价格", "库存", "状态", "操作"], rows.map((item) => [
+    <section class="table-panel product-sort-table">${simpleTable("商品上架与销售设置", ["排序", "商品", "分类", "价格", "库存", "限购", "状态", "操作"], rows.map((item) => [
       trustedHtml(`<span class="product-drag-handle" title="拖动调整顺序">⠿ ${state.products.findIndex(row => row.id === item.id) + 1}</span>`),
       trustedHtml(`${escapeHtml(item.name || item.title || item.id)}<br><span class="muted-text">${escapeHtml(item.id)}${item.locationCode ? ` · 库位 ${escapeHtml(item.locationCode)}` : ""}</span>`),
       item.membershipGiftDays > 0 ? `${item.category} · 每件赠 ${item.membershipGiftDays} 天` : item.category || "-",
       item.purePointsOnly ? `${item.pointsPriceText || `${item.pointsPrice || 0} 积分`}（实际扣减 ${item.pointsPrice || 0} 积分/件）` : `${item.membershipGiftDays > 0 ? "活动价" : "会员价"} ${item.cashPriceText || `¥${Number(item.cashPrice || 0).toFixed(2)}`}（结算 ¥${Number(item.cashPrice || 0).toFixed(2)}） / 零售价 ${typeof item.regularPrice === "string" ? item.regularPrice || "待设置" : item.regularPrice > 0 ? `¥${Number(item.regularPrice).toFixed(2)}` : "待设置"}${item.supportsPoints ? ` / ${item.pointsPriceText || `${item.pointsPrice || 0} 积分`}（实际扣减 ${item.pointsPrice || 0} 积分/件）` : ""}`,
       item.stock ?? 0,
+      item.purchaseLimit > 0 ? `每人累计 ${item.purchaseLimit} 件` : "不限购",
       badge(item.status === "on" ? "on" : item.publishedAt ? "off" : "草稿 / 已下架", item.status === "on" ? "" : "orange"),
       productActionButtons(item)
     ]), rows.map(item => `data-product-row="${escapeAttr(item.id)}" draggable="${can("product:write") && (!item.purePointsOnly || can("points_product:write"))}"`))}</section>
@@ -729,6 +730,7 @@ function productActionButtons(item) {
     <button class="action" data-product-edit="${escapeAttr(item.id)}" ${writable ? "" : "disabled"} title="打开商品资料；已上架商品需先下架后保存修改">编辑</button>
     <button class="action" data-product-action="${escapeAttr(item.id)}" data-status="${nextStatus}" ${writable ? "" : "disabled"}>${item.status === "on" ? "下架" : "上架"}</button>
     ${gatedAction("stock:write", `<button class="action" data-product-stock="${escapeAttr(item.id)}">调整库存</button>`, "无库存权限")}
+    <button class="action" data-product-limit="${escapeAttr(item.id)}" ${writable ? "" : "disabled"}>限购</button>
     <button class="action danger-action" data-product-delete="${escapeAttr(item.id)}" ${writable ? "" : "disabled"}>删除商品</button>
     <button class="action muted-action" data-product-position="${escapeAttr(item.id)}" ${writable ? "" : "disabled"}>调整位置</button>
   </div>`);
